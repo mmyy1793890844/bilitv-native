@@ -1,67 +1,97 @@
 # BiliTVNative
 
-BiliTVNative 是一个面向 Android TV 的原生 B 站客户端实验项目，使用 Kotlin、Jetpack Compose、Compose for TV 和 Media3 迁移并重写原 Flutter 版 BiliTV 的主要体验。
+BiliTVNative 是一个面向 Android TV 的原生 B 站客户端实验项目，使用 Kotlin、Jetpack Compose、Compose for TV 和 Media3 重写电视端观看体验。
 
-项目目标不是单纯追求轻量，而是在电视设备上尽量平衡播放稳定性、遥控器焦点可控性、主页视觉质感，以及不同硬件档位下的流畅度。
-
-
-#部分截图
-<img width="2242" height="1216" alt="image" src="https://github.com/user-attachments/assets/2ffedb60-189c-48c7-b3e7-f84968a0ab97" />
-
-<img width="2018" height="1180" alt="image" src="https://github.com/user-attachments/assets/f8a0330a-8fab-4cae-9590-c02aacd9d6a7" />
-
-<img width="1012" height="552" alt="image" src="https://github.com/user-attachments/assets/1c1e0ce1-af22-408f-9716-fefa057cc30a" />
-
-<img width="986" height="1012" alt="image" src="https://github.com/user-attachments/assets/d20d50b3-de60-4c06-9d70-680903175f7a" />
-
-<img width="2156" height="1170" alt="image" src="https://github.com/user-attachments/assets/bba255c2-681b-45c4-81b8-a92484042104" />
-
-
-## 当前状态
-
-已接入的主要能力：
-
-- 首页推荐、搜索、动态、历史
-- 4 种主页主题：默认粉、深黑、高级灰、蓝灰
-- 3 档视觉性能模式：流畅、均衡、精致
-- TV 二维码登录
-- Media3 点播播放
-- 画质、编码、倍速、弹幕设置
-- 字节跳动弹幕渲染引擎
-- 快进预览雪碧图
-- 空降助手
-- 简体中文、香港繁体、台湾繁体
-- Android TV launcher 图标和 TV 横幅
-
-视觉性能模式说明：
-
-- 流畅：面向低端电视，关闭重动画、流光、阴影、封面预取和图片内存缓存，缩略图使用较低尺寸与 RGB_565。
-- 均衡：默认推荐档，保留主题色、假玻璃、轻缩放、边框、文字颜色过渡、封面轻提亮和平滑滚动。
-- 精致：手动开启的高视觉档，增加更强玻璃氛围、环境高光、更高质量缩略图和主题色斜向流光。
-
-主页主题只作用于主页、搜索、动态、历史、设置、侧边栏和标签栏。播放器继续使用独立稳定样式，避免主题化影响播放性能和兼容性。
+项目重点不是做一个极简壳，而是在电视设备上尽量平衡几个实际问题：播放稳定性、遥控器焦点可控性、弹幕性能、主页视觉质感，以及不同硬件档位下的流畅度。
 
 直播暂缓，不在当前版本范围内。
 
-## 维护说明
+## 截图
 
-这个项目基本已经完成我自己的使用目标。
+截图待补。
 
-想到什么做什么如果你有什么需要的功能我没做，建议直接 fork 后自己改。
+## 主要功能
 
-## 关于 AI 开发
+- 首页推荐、热门、分区内容流。
+- 搜索键盘、搜索建议、搜索历史、搜索结果排序和分页。
+- 动态、历史记录和账号二维码登录。
+- Media3 点播播放器，支持 DASH 播放、进度保存和返回焦点恢复。
+- 默认画质、解码器偏好、倍速、弹幕、快进预览雪碧图。
+- 字节跳动 DanmakuRenderEngine 原生弹幕渲染，避免把高频弹幕做成 Compose 节点。
+- 空降助手，支持跳过片段提示并在进度条上标出跳过范围。
+- 自动播放下一集、自动播放相关推荐、播放完成后自动退出。
+- 播放退出二次确认、应用退出二次确认。
+- 简体中文、香港繁体、台湾繁体界面和动态标题转换。
+- Android TV launcher 图标和 TV 横幅。
 
-本项目主要由 AI 辅助完成，根目录的文档就是为了让 AI 能继续接手上下文：
+## UI 与视觉
 
-- `AGENTS.md`：开发约束和项目规则
-- `DEVELOPMENT_PLAN.md`：产品、架构和技术路线
-- `DEVELOPMENT_PROGRESS.md`：阶段进度和历史决策
+应用提供 4 种主页主题：
 
-如果你想加功能，推荐做法是 fork 项目，然后把这些文档连同需求一起交给 AI，让 AI 先读项目结构，再按小步提交的方式改。不要直接让 AI 一次性重写大模块。
+- 默认粉
+- 深黑
+- 高级灰
+- 蓝灰
 
-## 开源库
+视觉性能模式分为 3 档：
 
-项目中主要引用了这些开源库和工具：
+- 流畅：面向低端电视，关闭重动画、流光、阴影、封面预取和图片内存缓存，缩略图使用较低尺寸与 RGB_565。
+- 标准：默认推荐档，保留主题色、仿玻璃表面、轻缩放、边框、文字颜色过渡、封面轻提亮和平滑滚动。
+- 高级：手动开启的高视觉档，增加更强玻璃氛围、环境高光、更高质量缩略图、主题色斜向流光、液态玻璃感边缘、卡片轻微放大和上浮。
+
+Android 13 及以上设备可以在高级档中单独开启实验液态玻璃控件。开启后，侧边栏、首页分区胶囊、视频卡片、设置行和播放器控制面板会使用真实液态玻璃表面；关闭或不支持时自动回落到自绘半透明玻璃、边框和高光。
+
+主页主题只作用于主页、搜索、动态、历史、设置、侧边栏和标签栏。播放器继续使用独立稳定配色，避免主题化影响播放性能和兼容性；播放器控制、面板和弹窗会按视觉性能策略使用液态玻璃或 fallback 表面。
+
+## 播放器体验
+
+播放器使用系统硬解优先的 Media3 ExoPlayer，并保留 SurfaceView 路径以优先保证兼容性和性能。
+
+播放器 UI 包括：
+
+- 顶部标题、UP、发布时间、播放量、当前时间。
+- 底部大进度条、控制按钮、画质和弹幕状态。
+- 控制层隐藏时的迷你进度条，可在设置中关闭，默认开启。
+- 右侧设置、选集、UP 主更多视频、相关推荐面板。
+- 画质、弹幕、倍速子面板，长列表使用滚动而不是压缩字号。
+- 推荐视频和发布者更多视频使用更宽面板和更大封面，播放数、弹幕数、时长贴近主页卡片展示，避免小时级时长和万级弹幕数挤在一起。
+- 进入和退出播放使用短黑屏遮罩过渡，避免 Surface 切换时出现闪烁。
+
+弹幕层由原生 DanmakuView 承载，弹幕 XML 解码和解析放在后台线程，应用层不使用固定 delay 驱动弹幕重绘。
+
+## 设置分组
+
+设置页按使用语义分成三组：
+
+- 播放设置：默认画质、解码器、快进预览、空降助手、退出确认、自动连播、自动推荐、播放完成退出、显示时间、迷你进度条。
+- UI/UX：效果档位、液态玻璃、主页主题、切换时自动确认、切换时自动刷新。
+- 系统设置：清理缓存、语言。
+
+首页分区开关独立显示在右侧，至少保留一个分区。
+
+## 构建与安装
+
+常用 release 构建命令：
+
+```powershell
+$env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
+$env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
+.\gradlew.bat :app:assembleRelease -PtargetAbi=armeabi-v7a
+```
+
+生成 APK：
+
+```text
+<local-user-dir>\.gradle\bilitv-native-build\app\outputs\apk\release\app-release.apk
+```
+
+安装到指定电视：
+
+```powershell
+adb -s 192.0.2.131:5555 install -r -d "$env:USERPROFILE\.gradle\bilitv-native-build\app\outputs\apk\release\app-release.apk"
+```
+
+## 技术栈
 
 | 名称 | 用途 | 链接 |
 | --- | --- | --- |
@@ -77,9 +107,20 @@ BiliTVNative 是一个面向 Android TV 的原生 B 站客户端实验项目，�
 | kotlinx.serialization | JSON 解析 | https://github.com/Kotlin/kotlinx.serialization |
 | DanmakuRenderEngine | 原生弹幕渲染 | https://github.com/bytedance/DanmakuRenderEngine |
 | OpenCC4J | 简繁转换 | https://github.com/houbb/opencc4j |
+| AndroidLiquidGlass / Backdrop | Android 13+ 实验液态玻璃控件 | https://github.com/Kyant0/AndroidLiquidGlass |
 | ZXing | 二维码生成 | https://github.com/zxing/zxing |
 
 第三方库遵循其各自许可证。
+
+## 开发说明
+
+本项目主要由 AI 辅助完成。根目录文档用于保留上下文和约束：
+
+- `AGENTS.md`：开发约束和项目规则。
+- `DEVELOPMENT_PLAN.md`：产品、架构和技术路线。
+- `DEVELOPMENT_PROGRESS.md`：阶段进度和历史决策。
+
+继续开发时建议按小步修改、编译、安装、实机验证的节奏推进，不要一次性重写大模块。播放器、弹幕、焦点路径和液态玻璃开关尤其需要同时考虑性能档位和电视端遥控器操作。
 
 ## 免责声明
 
