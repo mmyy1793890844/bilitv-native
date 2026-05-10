@@ -15,14 +15,15 @@
 - 低端 Android TV 设备上的空闲内存更低。
 - B 站播放、登录、历史、搜索、弹幕和设置流程稳定可用；直播后续单独评估。
 
-## 首个原生版本暂不做的内容
+## 当前边界与暂缓内容
 
 - 跨平台支持。
 - 复刻完整插件系统。
 - 应用内更新检查和更新流程。
 - 复用 Flutter UI 代码。
-- 在原生等价实现验证前重写 B 站 API 行为。
-- 在首个可运行版本稳定前拆分多 Gradle 模块。
+- 直播播放和直播弹幕，直到用户明确要求恢复。
+- 在当前单 app 模块稳定前拆分多 Gradle 模块。
+- 引入 Room、Koin 或 Compose Navigation；当前代码没有使用这些依赖，只有出现明确需求时再评估。
 
 ## 项目布局
 
@@ -34,39 +35,44 @@
   BiliTVNative\       # 新 Kotlin + Compose 实现
 ```
 
-建议初始 Android 包名：
+当前 Android 包名：
 
 ```text
 com.kirin.bilitv
 ```
 
-建议源码布局：
+当前源码布局：
 
 ```text
 BiliTVNative/
   app/
     src/main/java/com/kirin/bilitv/
+      BiliTvApplication.kt
+      MainActivity.kt
       core/
+        app/
         auth/
-        danmaku/
+        cache/
+        i18n/
         image/
         model/
         network/
         player/
+        settings/
         storage/
-      feature/
-        splash/
+      ui/
+        account/
+        common/
+        feed/
+        focus/
+        glass/
         home/
-        search/
-        history/
-        dynamic/
-        live/
+        i18n/
         login/
         player/
+        search/
         settings/
-      ui/
-        components/
-        focus/
+        shell/
         theme/
 ```
 
@@ -80,14 +86,14 @@ BiliTVNative/
 - JDK 17
 - Android Gradle Plugin 9.x
 - Gradle 版本目录 / `libs.versions.toml` 统一管理依赖版本
-- minSdk 初步定为 23；如果 Compose、Media3 和目标设备测试都稳定，再评估降到 21
-- targetSdk 和 compileSdk 跟随本机已安装 Android SDK
+- minSdk 当前为 23；如果 Compose、Media3 和目标设备测试都稳定，再评估降到 21
+- compileSdk / targetSdk 当前为 36
 
 UI：
 
 - Jetpack Compose
 - Compose for TV / `androidx.tv:tv-material`
-- Compose Navigation 负责页面级路由
+- 当前不使用 Compose Navigation；页面级路由由 `AppShell`、`AppDestination` 和显式焦点恢复状态管理
 - 自定义 TV 焦点工具，覆盖 D-pad 网格、侧边栏、播放器浮层和弹窗面板
 
 播放：
@@ -108,13 +114,13 @@ UI：
 
 存储：
 
-- DataStore Preferences 存设置和小型 auth/session 数据
-- DataStore Preferences 存搜索历史、播放进度等小型状态；Room 作为后续结构化历史、本地元数据和缓存索引扩容方案
+- DataStore Preferences 存设置、auth/session、搜索历史、WBI key、播放进度和弹幕设置等小型状态
+- 当前不使用 Room；只有播放进度、历史、本地元数据或缓存索引需要复杂查询/清理/同步时再迁移
 - Android 文件缓存存图片和雪碧图缓存
 
 图片：
 
-- Coil 3 负责图片加载
+- Coil 2.x / Coil Compose 负责图片加载
 - 明确限制内存缓存和磁盘缓存
 - 海报、头像请求必须约束目标尺寸
 - TV 卡片离屏后懒加载，避免一次性解码太多图
@@ -135,7 +141,7 @@ UI：
 - 第一版主发 `armeabi-v7a` 包；工程保留 `arm64-v8a` 构建能力
 - 发布构建开启 R8 代码压缩
 - 发布构建开启资源裁剪
-- 阶段 1 预留 Baseline Profile 配置；主路径稳定后生成启动、首页、搜索和播放 profile
+- 当前已有保守 Baseline Profile，发布构建已包含 `baseline.prof` / `baseline.profm`
 - 发布签名前先沿用 debug 签名
 
 ## 设计语言
@@ -162,7 +168,7 @@ UI：
 
 ## 首页主题与玻璃视觉专项
 
-本专项只处理首页、搜索、动态、历史、侧边导航和主页标签栏等主界面视觉。播放器暂时不参与主题化，播放器控制层、进度条、弹幕和播放面板继续沿用现有稳定样式，避免视觉改造影响播放性能和操作稳定性。
+本专项覆盖首页、搜索、动态、历史、设置、侧边导航、主页标签栏和共享焦点控件。播放器视频内容和 `SurfaceView` 本体不参与主页主题、液态玻璃采样、裁切或变换；播放器覆盖层控件可以在液态玻璃开启时使用同一套单层玻璃 fallback，但不能影响视频 surface。
 
 目标视觉方向：
 
@@ -170,7 +176,7 @@ UI：
 - 使用“假玻璃”为基础：半透明深色面板、细边框、渐变高光、轻阴影和背景氛围色。
 - 高配置设备再启用环境高光、焦点流光和更强玻璃层次；不把实时模糊作为基础能力。
 - Android 9-11 设备必须能显示合理 fallback，不依赖 `RenderEffect` 或系统级 Liquid Glass。
-- Android 13+ 设备可以通过独立开关试验 AndroidLiquidGlass，但必须只在精致档启用，并保留自绘玻璃边缘作为 fallback。
+- Android 13+ 设备可以通过独立开关试验 AndroidLiquidGlass；当前仅在精致档允许启用，Android 13 以下持久化读取和写入都会强制关闭，并保留自绘玻璃边缘作为 fallback。
 - 卡片列表禁止每张卡片持续实时模糊，避免滚动和换行焦点掉帧。
 - 焦点缩放保持克制，建议不超过 `1.055`；主要反馈来自边框、提亮、文字颜色和一次性高光。
 
@@ -194,16 +200,14 @@ UI：
 - 设备总内存高于 2GB：默认均衡，不自动打开精致。
 - 精致模式必须由用户手动开启，避免电视系统虚标内存或 GPU 较弱导致卡顿。
 
-建议实现顺序：
+当前已实现要点：
 
-1. 新增主页主题枚举、性能模式枚举和 DataStore 持久化。
-2. 建立主页专用 `HomeColorScheme` 和 `CompositionLocal`，不要直接把播放器纳入主题。
-3. 在设置页加入“视觉效果”和“主页主题”选项。
-4. 重做主页背景：主题渐变、暗色遮罩和高配环境高光 fallback。
-5. 重做侧边导航和标签栏：半透明玻璃竖栏、轻边框、主题色焦点反馈。
-6. 重做视频卡片材质：封面、底部信息玻璃层、主题焦点框、轻提亮和克制缩放。
-7. 精致模式加入获焦卡片斜向流光、液态玻璃感边缘、轻微放大和上浮，限制动效成本；流光和氛围色跟随当前主题，边框避免使用主题色实线描边和背景发光，非焦点卡片不再额外压暗。
-8. 在模拟器和电视上分别检查 D-pad 连续移动、换行滚动、导航栏进出和低配模式回退。
+1. 主页主题、视觉性能模式、液态玻璃开关均通过 DataStore 持久化。
+2. `HomeColorScheme` / `LocalHomeColors` 负责主页域主题，播放器视频内容不纳入主题。
+3. 设置页按 `播放设置`、`UI/UX`、`系统设置` 分组；视觉效果档位、液态玻璃控件和主页主题属于 `UI/UX`。
+4. 首页背景、侧边栏、分区胶囊、视频卡片、设置/搜索共享控件均支持液态玻璃开启/关闭两条路径。
+5. 精致模式包含焦点卡片流光、上浮、轻微放大和液态玻璃感边缘；流畅模式关闭高成本动画、预取、阴影和内存缓存。
+6. 播放器覆盖层控件可使用液态玻璃表面，视频 `SurfaceView`、弹幕引擎和播放链路不参与视觉采样。
 
 ## 设计令牌
 
@@ -267,18 +271,18 @@ object BiliFocus {
 采用简单分层：
 
 ```text
-UI 页面
-  -> ViewModel
-  -> Repository
-  -> API / 数据库 / 缓存
+UI 页面 / AppShell 状态
+  -> Repository / Store
+  -> API / DataStore / 文件缓存
 ```
 
 规则：
 
-- Screen 只渲染 ViewModel 暴露的不可变状态对象。
-- ViewModel 使用 `StateFlow` 暴露页面状态，使用一次性事件处理 Toast、跳转等动作。
+- Screen 只渲染上层传入或本地状态持有器暴露的状态对象，避免在 UI 内散落跨页面全局状态。
+- 当前没有引入 ViewModel 层；只有页面状态复杂到需要生命周期外持有、复用或测试时再增加 ViewModel，并用 `StateFlow` 暴露状态。
 - Repository 负责数据加载、缓存策略和请求重试。
-- API 类尽量贴近现有 Flutter service 行为，方便做等价校验。
+- Store 负责 DataStore 持久化和小型状态读写。
+- API / Repository 行为尽量贴近现有 Flutter service，方便做等价校验。
 - 播放器状态必须和普通页面状态隔离，避免播放中频繁大范围重组。
 
 ## AI 实施约束
@@ -287,8 +291,8 @@ UI 页面
 
 约束：
 
-- 实际开发时只执行用户指定的 Phase。
-- 未要求进入下一 Phase 前，不生成后续 Phase 的代码。
+- 实际开发时只执行用户指定的任务。
+- 未要求进入下一项功能前，不生成后续功能代码。
 - 不为了未来功能提前创建无实际调用的抽象层。
 - 复杂模块先定义接口、数据结构和调用边界，再实现具体逻辑。
 - 不一次性输出几千行复杂文件。
@@ -313,13 +317,14 @@ TV 焦点不能依赖默认最近邻搜索。复杂页面必须显式定义焦�
 - 不在复杂网格中依赖系统默认 `FocusDirection.Right/Left/Up/Down` 最近邻搜索。
 - 焦点移动逻辑和焦点视觉状态分离，避免为了视觉动画破坏导航确定性。
 
-建议工具：
+当前工具：
 
 ```text
-ui/focus/BiliFocusRequester.kt
-ui/focus/BiliFocusProperties.kt
-ui/focus/FocusRestorer.kt
-ui/focus/FocusableGridState.kt
+ui/focus/BiliFocusableSurface.kt
+ui/home/TvVideoGrid.kt
+ui/shell/AppShell.kt
+ui/player/PlayerOverlay.kt
+ui/settings/SettingsScreen.kt
 ```
 
 验收：
@@ -421,7 +426,7 @@ Android TV 设备内存较小，应用进入后台后容易被系统杀掉。核
 
 - 播放进度必须在 `onPause` 触发保存。
 - 当前 BVID、CID、播放位置、画质、倍速和弹幕开关等播放器关键状态应尽早持久化或缓存。
-- auth/session/settings 变更后立即写入 DataStore 或数据库。
+- auth/session/settings 变更后立即写入 DataStore；当前未使用数据库。
 - 二维码登录轮询必须感知生命周期，应用进入后台时暂停轮询，回到前台后重新判断二维码状态。
 - WebSocket、播放器和后台任务必须在对应生命周期中停止或降级，避免回前台后状态错乱。
 
@@ -453,15 +458,14 @@ B 站 API 和播放链路对压缩格式、签名和请求头敏感，原生实�
 
 ## Baseline Profile 策略
 
-Compose 项目冷启动和首屏性能受类加载、Compose 运行时和主路径编译状态影响。Baseline Profile 从第一版开始预留，等主路径稳定后生成有效 profile。
+Compose 项目冷启动和首屏性能受类加载、Compose 运行时和主路径编译状态影响。当前发布构建已包含保守 Baseline Profile；后续只有在主路径明显变化或实测启动性能回退时再更新。
 
 策略：
 
-- 阶段 1 配置 Baseline Profile 所需目录和依赖。
-- Phase 3 后生成首页和侧边栏焦点路径 profile。
-- Phase 4 后补充播放器进入、播放控制层和画质面板 profile。
-- Phase 7 后补充搜索和设置路径 profile；直播路径在恢复直播阶段再补。
-- 不在 UI 还不稳定时反复生成无效 profile。
+- 保留当前 profile 覆盖启动、首页、搜索、设置和播放器主路径。
+- 发布构建必须继续产出 `assets/dexopt/baseline.prof` 和 `assets/dexopt/baseline.profm`。
+- UI 频繁微调时不反复生成无效 profile；等交互稳定后再补。
+- 直播路径在恢复直播阶段再补。
 
 目标路径：
 
@@ -482,7 +486,7 @@ Compose 项目冷启动和首屏性能受类加载、Compose 运行时和主路�
 - `LocalServer` 和 `MpdGenerator` -> 优先尝试 Media3 原生 DASH 处理，只在必要时保留本地 MPD 回退方案
 - `PlaybackProgressCache` -> 首个发布版使用 DataStore；如果播放进度/历史需要查询、清理或同步，再迁移到 Room。
 - `canvas_danmaku` 用法 -> 字节跳动 `DanmakuView` 原生叠加层
-- `HomeScreen` 和标签页 -> Compose TV 导航和 Lazy 布局
+- `HomeScreen` 和标签页 -> `AppShell` / `AppDestination` 状态路由和 Lazy 布局
 - `PlayerScreen` 和播放器组件 -> Media3 播放器宿主 + Compose 叠加层
 - 直播 socket service -> 暂缓；恢复直播时使用 OkHttp WebSocket 服务
 
@@ -671,26 +675,23 @@ Compose 项目冷启动和首屏性能受类加载、Compose 运行时和主路�
 - 目标 TV 上冷启动到首页可操作低于 2 秒。
 - 长按 D-pad 时焦点移动稳定。
 
-## 首个可运行版本范围
+## 当前可用范围
 
-第一版原生可用版本应包含：
+当前原生版本已包含：
 
-- 启动页
-- 侧边栏
-- 首页推荐页
-- 搜索请求和结果页
-- 可行的话包含二维码登录存储
-- 点播 DASH 播放
-- 基础弹幕
-- 基础设置
+- 侧边栏、首页推荐/分区、搜索结果、动态、历史、设置和账号登录入口。
+- TV 二维码登录、session 持久化、搜索历史、WBI key、播放进度、弹幕设置和应用设置。
+- 点播 DASH 播放、画质/编码偏好、分 P、UP 主更多视频、相关推荐、播放完成动作、播放心跳和续播。
+- 字节跳动 `DanmakuView` 弹幕叠加层、弹幕样式设置、快进预览雪碧图和空降助手。
+- 三档视觉性能模式、四种主页主题、Android 13+ 液态玻璃控件、迷你进度条开关、关于展示面板和缓存清理。
+- `armeabi-v7a` / `arm64-v8a` 发布构建能力、R8、资源裁剪和保守 Baseline Profile。
 
-第一版不要被这些内容阻塞：
+当前仍不包含：
 
-- 完整动态页等价
-- 独立插件中心
-- 空降助手完整等价
-- 高级缓存 UI
-- 更新检查和更新机制
+- 直播播放、直播房间列表和直播弹幕。
+- 独立插件中心。
+- 应用内更新检查和更新流程。
+- Room 数据库、Koin 依赖注入和 Compose Navigation。
 
 ## 测试计划
 
@@ -706,7 +707,7 @@ Compose 项目冷启动和首屏性能受类加载、Compose 运行时和主路�
 - 续播进度。
 - 弹幕开关。
 - 从播放器返回。
-- 直播播放（后续单独评估）。
+- 直播播放（当前暂缓，恢复直播阶段再测）。
 - 登录态重启后保持。
 
 命令行检查：
