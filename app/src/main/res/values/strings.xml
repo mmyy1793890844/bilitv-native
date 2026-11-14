@@ -246,4 +246,12 @@
     <string name="player_speed_125">1.25 &#x500D;</string>
     <string name="player_speed_150">1.5 &#x500D;</string>
     <string name="player_speed_200">2.0 &#x500D;</string>
+    <string name="featured_hint_loop">播完自动重播  %1$s</string>
+    <string name="featured_hint_auto_next">播完自动播下一条  %1$s</string>
+    <string name="featured_hint_manual">播完按确认键播下一条  %1$s</string>
+    <string name="settings_featured_completion_title">精选播完后</string>
+    <string name="settings_featured_completion_description">控制精选页刷视频时本条播完后的动作。</string>
+    <string name="settings_featured_completion_loop">重播本条</string>
+    <string name="settings_featured_completion_auto_next">自动播下一条</string>
+    <string name="settings_featured_completion_manual">手动确认播下一条</string>
 </resources>

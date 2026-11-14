@@ -1806,7 +1806,7 @@ private fun PlayerFailedBackButton(
   }
 }
 
-private fun buildDashMediaItem(info: PlaybackInfo): MediaItem {
+internal fun buildDashMediaItem(info: PlaybackInfo): MediaItem {
   return MediaItem.Builder()
     .setUri(buildDashManifest(info))
     .setMimeType(MimeTypes.APPLICATION_MPD)

@@ -45,6 +45,7 @@ class AppSettingsStore(private val context: Context) {
       chineseTextVariant = ChineseTextVariant.fromKey(preferences[Keys.ChineseTextVariant]),
       playbackQualityPreference = PlaybackQualityPreference.fromKey(preferences[Keys.PlaybackQualityPreference]),
       playbackCodecPreference = PlaybackCodecPreference.fromKey(preferences[Keys.PlaybackCodecPreference]),
+      featuredCompletionBehavior = FeaturedCompletionBehavior.fromKey(preferences[Keys.FeaturedCompletionBehavior]),
       seekPreviewSpritesEnabled = preferences[Keys.SeekPreviewSpritesEnabled] ?: true,
       airJumpAssistantEnabled = preferences[Keys.AirJumpAssistantEnabled] ?: true,
       confirmPlaybackExit = preferences[Keys.ConfirmPlaybackExit] ?: true,
@@ -181,6 +182,12 @@ class AppSettingsStore(private val context: Context) {
     }
   }
 
+  suspend fun setFeaturedCompletionBehavior(behavior: FeaturedCompletionBehavior) {
+    context.biliDataStore.edit { preferences ->
+      preferences[Keys.FeaturedCompletionBehavior] = behavior.key
+    }
+  }
+
   private object Keys {
     val LowSpecMode = booleanPreferencesKey("low_spec_mode")
     val VisualPerformanceMode = stringPreferencesKey("visual_performance_mode")
@@ -200,6 +207,7 @@ class AppSettingsStore(private val context: Context) {
     val AutoRefreshOnSwitch = booleanPreferencesKey("auto_refresh_on_switch")
     val LiquidGlassCardsEnabled = booleanPreferencesKey("liquid_glass_cards_enabled")
     val EnabledHomeSections = stringSetPreferencesKey("enabled_home_sections")
+    val FeaturedCompletionBehavior = stringPreferencesKey("featured_completion_behavior")
   }
 }
 

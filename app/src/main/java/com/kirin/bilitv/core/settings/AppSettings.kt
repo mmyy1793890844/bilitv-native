@@ -17,6 +17,18 @@ enum class AppVisualPerformanceMode(val key: String) {
   }
 }
 
+enum class FeaturedCompletionBehavior(val key: String) {
+  Loop("loop"),
+  AutoNext("auto_next"),
+  Manual("manual"),
+  ;
+
+ companion object {
+    fun fromKey(key: String?): FeaturedCompletionBehavior =
+      entries.firstOrNull { behavior -> behavior.key == key } ?: AutoNext
+  }
+}
+
 enum class HomeThemeVariant(val key: String) {
   Pink("pink"),
   Black("black"),
@@ -36,6 +48,7 @@ data class AppSettings(
   val chineseTextVariant: ChineseTextVariant = ChineseTextVariant.Simplified,
   val playbackQualityPreference: PlaybackQualityPreference = PlaybackQualityPreference.Highest,
   val playbackCodecPreference: PlaybackCodecPreference = PlaybackCodecPreference.Auto,
+  val featuredCompletionBehavior: FeaturedCompletionBehavior = FeaturedCompletionBehavior.AutoNext,
   val seekPreviewSpritesEnabled: Boolean = true,
   val airJumpAssistantEnabled: Boolean = true,
   val confirmPlaybackExit: Boolean = true,

@@ -35,6 +35,7 @@ import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.settings.AppSettings
 import com.kirin.bilitv.core.settings.AppVisualPerformanceMode
+import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.core.settings.HomeThemeVariant
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
@@ -59,6 +60,7 @@ fun SettingsScreen(
   onSeekPreviewSpritesEnabledChange: (Boolean) -> Unit,
   onPlaybackQualityPreferenceChange: (PlaybackQualityPreference) -> Unit,
   onPlaybackCodecPreferenceChange: (PlaybackCodecPreference) -> Unit,
+  onFeaturedCompletionBehaviorChange: (FeaturedCompletionBehavior) -> Unit,
   onAirJumpAssistantEnabledChange: (Boolean) -> Unit,
   onConfirmPlaybackExitChange: (Boolean) -> Unit,
   onAutoPlayNextEpisodeChange: (Boolean) -> Unit,
@@ -93,6 +95,7 @@ fun SettingsScreen(
       SettingsItemAutoReturnHomeOnCompletion to FocusRequester(),
       SettingsItemShowClock to FocusRequester(),
       SettingsItemShowMiniProgressBar to FocusRequester(),
+      SettingsItemFeaturedCompletionBehavior to FocusRequester(),
       SettingsItemAutoConfirmOnFocus to FocusRequester(),
       SettingsItemAutoRefreshOnSwitch to FocusRequester(),
       SettingsItemVisualPerformanceMode to FocusRequester(),
@@ -170,6 +173,7 @@ fun SettingsScreen(
         onSeekPreviewSpritesEnabledChange = onSeekPreviewSpritesEnabledChange,
         onPlaybackQualityPreferenceChange = onPlaybackQualityPreferenceChange,
         onPlaybackCodecPreferenceChange = onPlaybackCodecPreferenceChange,
+        onFeaturedCompletionBehaviorChange = onFeaturedCompletionBehaviorChange,
         onAirJumpAssistantEnabledChange = onAirJumpAssistantEnabledChange,
         onConfirmPlaybackExitChange = onConfirmPlaybackExitChange,
         onAutoPlayNextEpisodeChange = onAutoPlayNextEpisodeChange,
@@ -219,6 +223,7 @@ private fun SettingsBehaviorColumn(
   onSeekPreviewSpritesEnabledChange: (Boolean) -> Unit,
   onPlaybackQualityPreferenceChange: (PlaybackQualityPreference) -> Unit,
   onPlaybackCodecPreferenceChange: (PlaybackCodecPreference) -> Unit,
+  onFeaturedCompletionBehaviorChange: (FeaturedCompletionBehavior) -> Unit,
   onAirJumpAssistantEnabledChange: (Boolean) -> Unit,
   onConfirmPlaybackExitChange: (Boolean) -> Unit,
   onAutoPlayNextEpisodeChange: (Boolean) -> Unit,
@@ -418,6 +423,27 @@ private fun SettingsBehaviorColumn(
         onCheckedChange = onShowMiniProgressBarChange,
       )
     }
+    item(key = "featured-completion-behavior") {
+      val completionOptions = remember { FeaturedCompletionBehavior.entries.toList() }
+      val currentCompletion = settings.featuredCompletionBehavior
+      SettingsOptionRow(
+        title = stringResource(R.string.settings_featured_completion_title),
+        description = stringResource(R.string.settings_featured_completion_description),
+        value = currentCompletion.completionBehaviorLabel(),
+        modifier = Modifier
+          .focusRequester(focusRequesters.getValue(SettingsItemFeaturedCompletionBehavior))
+          .settingsBoundaryKeys(
+            itemIndex = SettingsItemFeaturedCompletionBehavior,
+            onMoveSettingFocus = onMoveSettingFocus,
+            onMoveLeftToNav = onMoveLeftToNav,
+          ),
+        onFocused = { onSettingFocused(SettingsItemFeaturedCompletionBehavior) },
+        onClick = {
+          val currentIndex = completionOptions.indexOf(currentCompletion).takeIf { it >= 0 } ?: 0
+          onFeaturedCompletionBehaviorChange(completionOptions[(currentIndex + 1) % completionOptions.size])
+        },
+      )
+    }
     item(key = "ui-header") {
       SettingsSectionTitle(
         text = stringResource(R.string.settings_interaction_section),
@@ -610,6 +636,7 @@ private const val SettingsItemAutoPlayRelatedVideo = 7
 private const val SettingsItemAutoReturnHomeOnCompletion = 8
 private const val SettingsItemShowClock = 9
 private const val SettingsItemShowMiniProgressBar = 10
+private const val SettingsItemFeaturedCompletionBehavior = 11
 private const val SettingsItemVisualPerformanceMode = 12
 private const val SettingsItemLiquidGlassCards = 13
 private const val SettingsItemHomeThemeVariant = 14
@@ -630,6 +657,7 @@ private val SettingsFocusableItems = listOf(
   SettingsItemAutoReturnHomeOnCompletion,
   SettingsItemShowClock,
   SettingsItemShowMiniProgressBar,
+  SettingsItemFeaturedCompletionBehavior,
   SettingsItemVisualPerformanceMode,
   SettingsItemLiquidGlassCards,
   SettingsItemHomeThemeVariant,

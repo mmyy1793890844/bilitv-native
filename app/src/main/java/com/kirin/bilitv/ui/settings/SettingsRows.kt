@@ -26,6 +26,7 @@ import com.kirin.bilitv.core.player.CodecCapability
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.settings.AppVisualPerformanceMode
+import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.core.settings.HomeThemeVariant
 import com.kirin.bilitv.ui.focus.BiliFocusableSurface
 import com.kirin.bilitv.ui.theme.BiliRadius
@@ -246,5 +247,14 @@ internal fun PlaybackCodecPreference.codecLabel(): String {
     PlaybackCodecPreference.H264 -> stringResource(R.string.settings_playback_codec_h264)
     PlaybackCodecPreference.H265 -> stringResource(R.string.settings_playback_codec_h265)
     PlaybackCodecPreference.Av1 -> stringResource(R.string.settings_playback_codec_av1)
+  }
+}
+
+@Composable
+internal fun FeaturedCompletionBehavior.completionBehaviorLabel(): String {
+  return when (this) {
+    FeaturedCompletionBehavior.Loop -> stringResource(R.string.settings_featured_completion_loop)
+    FeaturedCompletionBehavior.AutoNext -> stringResource(R.string.settings_featured_completion_auto_next)
+    FeaturedCompletionBehavior.Manual -> stringResource(R.string.settings_featured_completion_manual)
   }
 }

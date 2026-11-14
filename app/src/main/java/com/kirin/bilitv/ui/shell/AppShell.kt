@@ -669,12 +669,14 @@ fun BiliTvApp(
                   onRestoreFocusHandled = { key ->
                     shellFocusState.clearFocusRestoreRequest(AppDestination.Featured, key)
                   },
+                  playbackRepository = playbackRepository,
+                  playbackHttpClient = playbackHttpClient,
+                  codecPreference = effectivePlaybackCodecPreference,
+                  qualityPreference = settings.playbackQualityPreference,
+                  completionBehavior = settings.featuredCompletionBehavior,
                   onMoveLeftToNav = ::requestSidebarFocus,
                   onBackToHome = {
                     moveIntoDestination(AppDestination.Recommend)
-                  },
-                  onVideoSelected = { video ->
-                    startPlaybackFromCard(video)
                   },
                 )
                 AppDestination.Search -> SearchScreen(
@@ -773,6 +775,11 @@ fun BiliTvApp(
                   onPlaybackCodecPreferenceChange = { preference ->
                     coroutineScope.launch {
                       appSettingsStore.setPlaybackCodecPreference(preference)
+                    }
+                  },
+                  onFeaturedCompletionBehaviorChange = { behavior ->
+                    coroutineScope.launch {
+                      appSettingsStore.setFeaturedCompletionBehavior(behavior)
                     }
                   },
                   onAirJumpAssistantEnabledChange = { enabled ->
