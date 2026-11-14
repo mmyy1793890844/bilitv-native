@@ -5,7 +5,11 @@ import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.storage.SessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 
 internal class HomeVideoRepository(
@@ -14,6 +18,7 @@ internal class HomeVideoRepository(
   private val wbiSigner: WbiSigner,
   private val sessionStore: SessionStore,
 ) {
+  private val keyWarmUpScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   suspend fun getHomeSectionVideos(
     section: HomeSection,
     page: Int = 1,
@@ -31,7 +36,13 @@ internal class HomeVideoRepository(
 
   suspend fun getRecommendVideos(idx: Int = 0): List<VideoSummary> {
     val sessData = sessionStore.sessData.first()
-    val keys = wbiKeyRepository.ensureKeys(sessData)
+    // T-24 C1：首屏不再等 /x/web-interface/nav（冷启第一次必空跑一次 RTT）。
+    // 有新鲜缓存就用缓存签名；没有就直接发无签名 rcmd（WbiKeyRepository.ensureKeys 已容忍金额外补）
+    // 并把这个补 key 的活丢到后台，不阻塞首屏。
+    val keys = wbiKeyRepository.cachedFreshKeys()
+    if (keys == null) {
+      keyWarmUpScope.launch { runCatching { wbiKeyRepository.ensureKeys(sessData) } }
+    }
 
     val params = mutableMapOf(
       "fresh_idx" to idx.toString(),

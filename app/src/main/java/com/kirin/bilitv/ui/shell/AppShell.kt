@@ -65,6 +65,7 @@ import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.model.isWatchCompleted
 import com.kirin.bilitv.core.model.shouldAdvanceToNextHistoryEpisode
 import com.kirin.bilitv.core.settings.AppPerformancePolicy
+import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.settings.AppSettings
 import com.kirin.bilitv.core.settings.AppSettingsStore
 import com.kirin.bilitv.core.settings.DeviceCapabilityProfile
@@ -139,7 +140,11 @@ fun BiliTvApp(
   searchHistoryStore: SearchHistoryStore,
   sessionStore: SessionStore,
 ) {
-  val settings by appSettingsStore.settings.collectAsState(initial = AppSettings())
+  // T-24 B：首帧只有「推荐」一个分区，避免冷启先画满整排 Tab 再收成一个（视觉"闪一排"）。
+  // 持久化值读回后由 DataStore 的子集替换，AppSettingsStore 保证至少保留 1 个分区。
+  val settings by appSettingsStore.settings.collectAsState(
+    initial = AppSettings(enabledHomeSections = setOf(HomeSection.Recommend)),
+  )
   val context = LocalContext.current
   val localizedContext = remember(context, settings.chineseTextVariant) {
     context.localizedContext(settings.chineseTextVariant)

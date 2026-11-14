@@ -18,6 +18,7 @@ import com.kirin.bilitv.core.storage.SearchHistoryStore
 import com.kirin.bilitv.core.storage.SessionStore
 import com.kirin.bilitv.core.storage.WbiKeyStore
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
 
 class AppContainer(context: Context) {
   private val appContext = context.applicationContext
@@ -35,7 +36,8 @@ class AppContainer(context: Context) {
   val wbiKeyStore: WbiKeyStore = WbiKeyStore(appContext)
   val httpClientFactory: BiliHttpClientFactory = BiliHttpClientFactory()
   val codecCapabilityProbe: CodecCapabilityProbe = CodecCapabilityProbe()
-  val playbackHttpClient = httpClientFactory.createPlaybackClient()
+  // T-24 C3：播放用的 OkHttp 客户端改为首次播放时才建，冷启主线程不再为它付构造成本。
+  val playbackHttpClient: OkHttpClient by lazy { httpClientFactory.createPlaybackClient() }
   val apiClient: BiliApiClient = BiliApiClient(
     client = httpClientFactory.createApiClient(),
     json = json,

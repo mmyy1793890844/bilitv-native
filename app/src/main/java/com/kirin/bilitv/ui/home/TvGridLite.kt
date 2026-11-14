@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -183,14 +184,22 @@ private fun TvVideoGridLite(
   var lastLoadMoreSize by remember { mutableIntStateOf(0) }
   val performancePolicy = LocalBiliPerformancePolicy.current
 
-  fun ensureVisible(index: Int) {
+  val spacingPx = with(LocalDensity.current) { (BiliSizing.VideoGridSpacing.value * density).toInt() }
+
+  // T-24 A：选中行恒定居中。用非 suspend 的 requestScrollToItem，与 selectedIndex 同帧落地；
+  // 禁止 animateScrollBy / animateScrollToItem / scrollToItem（那是"画面先滑框后跟"的老根因）。
+  fun centerRow(index: Int) {
     if (index < 0) return
-    val targetRow = index / columns
-    val visibleRows = listState.layoutInfo.visibleItemsInfo
-    val first = visibleRows.firstOrNull()?.index ?: 0
-    val last = visibleRows.lastOrNull()?.index ?: first
-    if (targetRow < first || targetRow > last) {
-      val anchor = (targetRow - (visibleRows.size / 2)).coerceAtLeast(0)
+    val layout = listState.layoutInfo
+    val rowPx = layout.visibleItemsInfo.firstOrNull()?.size
+    val centerSlot = if (rowPx == null) {
+      1
+    } else {
+      ((layout.viewportEndOffset - layout.viewportStartOffset) / (rowPx + spacingPx))
+        .coerceAtLeast(1) / 2
+    }
+    val anchor = (index / columns - centerSlot).coerceAtLeast(0)
+    if (anchor != listState.firstVisibleItemIndex) {
       listState.requestScrollToItem(anchor)
     }
   }
@@ -239,7 +248,7 @@ private fun TvVideoGridLite(
       }
     }
     commitSelection(target)
-    ensureVisible(target)
+    centerRow(target)
     return true
   }
 
@@ -247,7 +256,7 @@ private fun TvVideoGridLite(
     if (restoreFocusRequestKey <= 0 || videos.isEmpty()) return@LaunchedEffect
     val target = restoredFocusIndex.coerceIn(0, videos.lastIndex)
     selectedIndex = target
-    listState.requestScrollToItem(target / columns)
+    centerRow(target)
     runCatching { firstItemFocusRequester.requestFocus() }
     onRestoreFocusHandled(restoreFocusRequestKey)
   }

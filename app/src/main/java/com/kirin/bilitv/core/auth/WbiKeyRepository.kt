@@ -12,6 +12,9 @@ class WbiKeyRepository(
   private val apiClient: BiliApiClient,
   private val keyStore: WbiKeyStore,
 ) {
+  /** 只读本地缓存、绝不发起网络请求：首屏主路径用这个，冷启时不再为 nav 付一次串行 RTT。 */
+  suspend fun cachedFreshKeys(): WbiKeys? = keyStore.load()?.takeIf { it.isFresh() }
+
   suspend fun ensureKeys(sessData: String? = null): WbiKeys? {
     val cached = keyStore.load()
     if (cached?.isFresh() == true) return cached
