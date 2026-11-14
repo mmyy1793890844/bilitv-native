@@ -136,7 +136,9 @@ data class AppPerformancePolicy(
       videoThumbnailRgb565Enabled = true,
       ownerAvatarSizePx = 48,
       ownerAvatarRgb565Enabled = true,
-      imageMemoryCacheEnabled = false,
+      // T-29 A1：原来关掉内存缓存，等于「预热进磁盘、滚动再解码」，每次换行都重走一遍解码。
+      // 改为开启：ImageLoader 的内存缓存上限已按低端机 8%（约十几 MB）封顶，只影响封面缩略图。
+      imageMemoryCacheEnabled = true,
       videoThumbnailPrefetchCount = 0,
       focusShadowEnabled = false,
       loadMoreFocusThreshold = 6,

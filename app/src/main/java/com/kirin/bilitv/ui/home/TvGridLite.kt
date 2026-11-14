@@ -217,9 +217,12 @@ private fun TvVideoGridLite(
   // 让上下键滚到新行时不必等网络。
   val tileImageContext = LocalContext.current
   val tileImageLoader = tileImageContext.imageLoader
-  val prefetchedTileUrls = remember { mutableStateSetOf<String>() }
-  LaunchedEffect(selectedIndex, videos.size, performancePolicy.imageMemoryCacheEnabled) {
-    val currentRow = selectedIndex / columns
+  val prefetchedTileUrls = remember(performancePolicy.imageMemoryCacheEnabled) { mutableStateSetOf<String>() }
+  // T-29 A2：原来 key 是 selectedIndex，左右键（同行）也会重跑、每次写 state + enqueue 8 张图。
+  // 改成按「当前行号」去重：只有上下换行或数据变化才重跑，左右移动不再产生额外开销。
+  val prefetchRow = selectedIndex / columns
+  LaunchedEffect(prefetchRow, videos.size, performancePolicy.imageMemoryCacheEnabled) {
+    val currentRow = prefetchRow
     listOf(currentRow + 1, currentRow - 1).forEach { row ->
       if (row < 0) return@forEach
       val first = row * columns
@@ -272,6 +275,8 @@ private fun TvVideoGridLite(
         if (column == columns - 1 || current + 1 > lastIndex) null else current + 1
       else -> null
     }
+    // T-29 A4：末行按 DOWN 原来返回 false 冒泡出去，整页重组一把（冷启态尤其贵）。
+    // 现在停在末行把它消费掉：焦点不动、不冒泡，连续按也稳定。UP / LEFT 仍保留去 Tab / 侧栏的入口。
     if (target == null) {
       return when (direction) {
         Key.DirectionUp -> {
@@ -281,6 +286,10 @@ private fun TvVideoGridLite(
         Key.DirectionLeft -> {
           commitSelection(current)
           onMoveLeftToNav()
+        }
+        Key.DirectionDown -> {
+          commitSelection(current)
+          true
         }
         else -> false
       }
