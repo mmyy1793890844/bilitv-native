@@ -316,6 +316,11 @@ internal fun TvVideoGrid(
       return focusItem(targetIndex)
     }
 
+    // T-23：上下键的焦点在按键当帧就落地（乐观更新），滚动仍交给协程，
+    // 消除「画面先滑、焦点框晚一帧以上」的观感。
+    focusedIndex = targetIndex
+    commitFocusedItem(targetIndex)
+    focusItem(targetIndex)
     scrollThenFocusItem(targetIndex, targetIndex / columns)
     return true
   }

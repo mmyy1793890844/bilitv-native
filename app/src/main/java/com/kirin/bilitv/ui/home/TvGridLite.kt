@@ -1,0 +1,445 @@
+package com.kirin.bilitv.ui.home
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListPrefetchScope
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
+import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.kirin.bilitv.core.image.buildVideoThumbnailRequest
+import com.kirin.bilitv.core.model.VideoSummary
+import com.kirin.bilitv.ui.i18n.convertChineseText
+import com.kirin.bilitv.ui.input.InputMode
+import com.kirin.bilitv.ui.input.LocalInteractionProfile
+import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
+import com.kirin.bilitv.ui.theme.BiliFocus
+import com.kirin.bilitv.ui.theme.BiliRadius
+import com.kirin.bilitv.ui.theme.BiliSizing
+import com.kirin.bilitv.ui.theme.BiliTypography
+import com.kirin.bilitv.ui.theme.LocalHomeColors
+
+// T-20261114-23 极简渲染重写（首页网格专用）
+// 设计要点：
+//  1) 整屏只有一个可聚焦容器，D-pad 全部由容器统一处理；卡片不再是焦点节点，
+//     因此不存在"焦点请求排队 → 滚动动画 → 焦点后到"这条链路。
+//  2) 焦点框直接由 selectedIndex 渲染（按键当帧写入状态），没有任何 animate*AsState / spring / tween。
+//  3) 行高固定、行 key 稳定、contentType 固定；关闭 Lazy 空闲帧预组合。
+//  4) 卡片内只有封面 / 标题 / UP主 / 时长，全部静态文本，无叠层、无阴影、无缩放、无模糊、无走马灯。
+
+@OptIn(ExperimentalFoundationApi::class)
+private object LiteNoPrefetch : LazyListPrefetchStrategy {
+  override fun LazyListPrefetchScope.onScroll(delta: Float, layoutInfo: LazyListLayoutInfo) = Unit
+  override fun LazyListPrefetchScope.onVisibleItemsUpdated(layoutInfo: LazyListLayoutInfo) = Unit
+  override fun NestedPrefetchScope.onNestedPrefetch(index: Int) = Unit
+}
+
+private val LiteGridFocusBorderWidth = 2.dp
+private val LiteGridCardInnerPadding = 3.dp
+private val LiteInfoBlockHeight = 46.dp
+private const val LiteCoverWidthPx = 320
+private const val LiteCoverHeightPx = 180
+
+/**
+ * 首页网格极简入口：电视（遥控器）走极简实现，触摸设备仍走既有实现，互不牵连。
+ */
+@Composable
+internal fun HomeVideoGridLite(
+  videos: List<VideoSummary>,
+  firstItemFocusRequester: FocusRequester,
+  restoredFocusIndex: Int,
+  restoreFocusRequestKey: Int,
+  onRestoreFocusHandled: (Int) -> Unit,
+  onFocusedIndexChange: (Int, VideoSummary) -> Unit,
+  onLoadMore: () -> Unit,
+  onRefresh: (() -> Unit)? = null,
+  onMoveLeftToNav: () -> Boolean,
+  onVideoSelected: (VideoSummary) -> Unit,
+  modifier: Modifier = Modifier,
+  cardMode: VideoCardMode = VideoCardMode.Standard,
+  requestInitialFocus: Boolean = false,
+  onInitialFocusRequested: () -> Unit = {},
+  onMoveUpFromFirstRow: () -> Boolean = { true },
+  onBackKey: (() -> Boolean)? = null,
+  horizontalPadding: Dp = BiliSizing.VideoGridHorizontalPadding,
+  topPadding: Dp = BiliFocus.ScrollInset,
+  topBleed: Dp = 0.dp,
+  keyFactory: (Int, VideoSummary) -> Any = { _, video -> video.bvid },
+) {
+  when (LocalInteractionProfile.current.inputMode) {
+    InputMode.Touch -> TouchVideoGrid(
+      videos = videos,
+      onFocusedIndexChange = onFocusedIndexChange,
+      onLoadMore = onLoadMore,
+      onRefresh = onRefresh,
+      onVideoSelected = onVideoSelected,
+      modifier = modifier,
+      cardMode = cardMode,
+      horizontalPadding = horizontalPadding,
+      topPadding = topPadding,
+      topBleed = topBleed,
+      keyFactory = keyFactory,
+    )
+
+    InputMode.Remote -> TvVideoGridLite(
+      videos = videos,
+      firstItemFocusRequester = firstItemFocusRequester,
+      restoredFocusIndex = restoredFocusIndex,
+      restoreFocusRequestKey = restoreFocusRequestKey,
+      onRestoreFocusHandled = onRestoreFocusHandled,
+      onFocusedIndexChange = onFocusedIndexChange,
+      onLoadMore = onLoadMore,
+      onMoveLeftToNav = onMoveLeftToNav,
+      onVideoSelected = onVideoSelected,
+      modifier = modifier,
+      requestInitialFocus = requestInitialFocus,
+      onInitialFocusRequested = onInitialFocusRequested,
+      onMoveUpFromFirstRow = onMoveUpFromFirstRow,
+      onBackKey = onBackKey,
+      horizontalPadding = horizontalPadding,
+      topPadding = topPadding,
+      topBleed = topBleed,
+      keyFactory = keyFactory,
+    )
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TvVideoGridLite(
+  videos: List<VideoSummary>,
+  firstItemFocusRequester: FocusRequester,
+  restoredFocusIndex: Int,
+  restoreFocusRequestKey: Int,
+  onRestoreFocusHandled: (Int) -> Unit,
+  onFocusedIndexChange: (Int, VideoSummary) -> Unit,
+  onLoadMore: () -> Unit,
+  onMoveLeftToNav: () -> Boolean,
+  onVideoSelected: (VideoSummary) -> Unit,
+  modifier: Modifier = Modifier,
+  requestInitialFocus: Boolean = false,
+  onInitialFocusRequested: () -> Unit = {},
+  onMoveUpFromFirstRow: () -> Boolean = { true },
+  onBackKey: (() -> Boolean)? = null,
+  horizontalPadding: Dp = BiliSizing.VideoGridHorizontalPadding,
+  topPadding: Dp = BiliFocus.ScrollInset,
+  topBleed: Dp = 0.dp,
+  keyFactory: (Int, VideoSummary) -> Any = { _, video -> video.bvid },
+) {
+  val columns = BiliSizing.VideoGridColumns
+  val lastIndex = videos.lastIndex
+  val initialRow = remember(restoredFocusIndex, videos.size) {
+    if (videos.isEmpty()) 0 else restoredFocusIndex.coerceAtLeast(0) / columns
+  }
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialRow,
+    prefetchStrategy = LiteNoPrefetch,
+  )
+  var selectedIndex by remember(videos.size) {
+    mutableIntStateOf(if (videos.isEmpty()) -1 else restoredFocusIndex.coerceIn(0, videos.lastIndex))
+  }
+  var lastLoadMoreSize by remember { mutableIntStateOf(0) }
+  val performancePolicy = LocalBiliPerformancePolicy.current
+
+  fun ensureVisible(index: Int) {
+    if (index < 0) return
+    val targetRow = index / columns
+    val visibleRows = listState.layoutInfo.visibleItemsInfo
+    val first = visibleRows.firstOrNull()?.index ?: 0
+    val last = visibleRows.lastOrNull()?.index ?: first
+    if (targetRow < first || targetRow > last) {
+      val anchor = (targetRow - (visibleRows.size / 2)).coerceAtLeast(0)
+      listState.requestScrollToItem(anchor)
+    }
+  }
+
+  fun commitSelection(index: Int) {
+    if (index < 0 || index > lastIndex) return
+    if (selectedIndex != index) {
+      selectedIndex = index
+    }
+    val video = videos.getOrNull(index) ?: return
+    onFocusedIndexChange(index, video)
+    val threshold = performancePolicy.loadMoreFocusThreshold
+    if (index >= videos.size - threshold && videos.size != lastLoadMoreSize) {
+      lastLoadMoreSize = videos.size
+      onLoadMore()
+    }
+  }
+
+  fun step(direction: Key): Boolean {
+    val current = selectedIndex
+    if (current < 0 || videos.isEmpty()) return false
+    val row = current / columns
+    val column = current % columns
+    val target = when (direction) {
+      Key.DirectionUp ->
+        if (row == 0) null else ((row - 1) * columns + column).coerceAtMost(lastIndex)
+      Key.DirectionDown ->
+        if (current + columns > lastIndex) null else (current + columns).coerceAtMost(lastIndex)
+      Key.DirectionLeft ->
+        if (column == 0) null else current - 1
+      Key.DirectionRight ->
+        if (column == columns - 1 || current + 1 > lastIndex) null else current + 1
+      else -> null
+    }
+    if (target == null) {
+      return when (direction) {
+        Key.DirectionUp -> {
+          commitSelection(current)
+          onMoveUpFromFirstRow()
+        }
+        Key.DirectionLeft -> {
+          commitSelection(current)
+          onMoveLeftToNav()
+        }
+        else -> false
+      }
+    }
+    commitSelection(target)
+    ensureVisible(target)
+    return true
+  }
+
+  LaunchedEffect(restoreFocusRequestKey, videos.size) {
+    if (restoreFocusRequestKey <= 0 || videos.isEmpty()) return@LaunchedEffect
+    val target = restoredFocusIndex.coerceIn(0, videos.lastIndex)
+    selectedIndex = target
+    listState.requestScrollToItem(target / columns)
+    runCatching { firstItemFocusRequester.requestFocus() }
+    onRestoreFocusHandled(restoreFocusRequestKey)
+  }
+
+  LaunchedEffect(videos.size, requestInitialFocus) {
+    if (requestInitialFocus && videos.isNotEmpty()) {
+      runCatching { firstItemFocusRequester.requestFocus() }
+      onInitialFocusRequested()
+    }
+  }
+
+  BoxWithConstraints(
+    modifier = modifier
+      .fillMaxSize()
+      .focusRequester(firstItemFocusRequester)
+      .focusable()
+      .onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) {
+          return@onPreviewKeyEvent false
+        }
+        when (event.key) {
+          Key.Back -> onBackKey?.invoke() ?: false
+          Key.DirectionUp,
+          Key.DirectionDown,
+          Key.DirectionLeft,
+          Key.DirectionRight -> step(event.key)
+          Key.DirectionCenter,
+          Key.Enter,
+          Key.NumPadEnter -> {
+            val video = videos.getOrNull(selectedIndex)
+            if (video != null) {
+              commitSelection(selectedIndex)
+              onVideoSelected(video)
+              true
+            } else {
+              false
+            }
+          }
+          else -> false
+        }
+      },
+  ) {
+    val rowCount = if (videos.isEmpty()) 0 else (videos.size + columns - 1) / columns
+    val spacing = BiliSizing.VideoGridSpacing
+    val cardWidth = (maxWidth - horizontalPadding * 2 - spacing * (columns - 1)) / columns
+    // 封面 16:9 横向：高 = 宽 * 9/16（不是乘 16/9）
+    val coverHeight = cardWidth * (9f / 16f)
+    val rowHeight = coverHeight + LiteInfoBlockHeight
+
+    LazyColumn(
+      state = listState,
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(
+        start = horizontalPadding,
+        top = topPadding,
+        end = horizontalPadding,
+        bottom = BiliSizing.VideoGridBottomPadding,
+      ),
+      verticalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+      items(
+        count = rowCount,
+        key = { row ->
+          val firstIndexOfRow = row * columns
+          "lite-row-$row-${keyFactory(firstIndexOfRow, videos[firstIndexOfRow])}"
+        },
+        contentType = { "lite-video-row" },
+      ) { row ->
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(rowHeight),
+          horizontalArrangement = Arrangement.spacedBy(spacing),
+        ) {
+          repeat(columns) { column ->
+            val index = row * columns + column
+            if (index < videos.size) {
+              LiteVideoCard(
+                video = videos[index],
+                selected = index == selectedIndex,
+                cardWidth = cardWidth,
+                coverHeight = coverHeight,
+              )
+            } else {
+              Spacer(modifier = Modifier.width(cardWidth))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LiteVideoCard(
+  video: VideoSummary,
+  selected: Boolean,
+  cardWidth: Dp,
+  coverHeight: Dp,
+) {
+  val colors = LocalHomeColors.current
+  val performancePolicy = LocalBiliPerformancePolicy.current
+  val context = LocalContext.current
+  val title = convertChineseText(video.title)
+  val owner = convertChineseText(video.ownerName)
+  val duration = formatLiteDuration(video.duration)
+  val description = remember(title, owner, duration) {
+    listOf(title, owner, duration).filter { it.isNotBlank() }.joinToString("，")
+  }
+  // 首页极简档：封面固定 320x180 + RGB565，解码/显存成本减半，且不再随「效果档位」变大。
+  val request = remember(video.pic) {
+    buildVideoThumbnailRequest(
+      context = context,
+      url = video.pic,
+      widthPx = LiteCoverWidthPx,
+      heightPx = LiteCoverHeightPx,
+      allowRgb565 = true,
+      memoryCacheEnabled = performancePolicy.imageMemoryCacheEnabled,
+    )
+  }
+  val placeholder = remember(colors.cardSurface) { ColorPainter(colors.cardSurface) }
+  val cardShape = RoundedCornerShape(BiliRadius.Card)
+
+  Column(
+    modifier = Modifier
+      .width(cardWidth)
+      .height(coverHeight + LiteInfoBlockHeight)
+      .then(
+        if (selected) {
+          Modifier.border(LiteGridFocusBorderWidth, colors.accent, cardShape)
+        } else {
+          Modifier
+        },
+      )
+      .padding(LiteGridCardInnerPadding)
+      .semantics(mergeDescendants = true) { contentDescription = description },
+  ) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(coverHeight - LiteGridCardInnerPadding * 2)
+        .background(colors.cardSurface, cardShape),
+    ) {
+      AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        placeholder = placeholder,
+        error = placeholder,
+        modifier = Modifier.fillMaxSize(),
+      )
+      Text(
+        text = duration,
+        color = colors.textPrimary,
+        fontSize = BiliTypography.CardMeta,
+        maxLines = 1,
+        modifier = Modifier
+          .align(Alignment.BottomEnd)
+          .background(colors.cardInfoSurface, RoundedCornerShape(3.dp))
+          .padding(horizontal = 4.dp, vertical = 1.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+      text = title,
+      color = if (selected) colors.textPrimary else colors.textSecondary,
+      fontSize = BiliTypography.CardTitle,
+      lineHeight = BiliTypography.CardTitleLineHeight,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.fillMaxWidth(),
+    )
+    Text(
+      text = owner,
+      color = colors.textTertiary,
+      fontSize = BiliTypography.CardMeta,
+      lineHeight = BiliTypography.CardMetaLineHeight,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.fillMaxWidth(),
+    )
+  }
+}
+
+private fun formatLiteDuration(totalSeconds: Int): String {
+  if (totalSeconds <= 0) return ""
+  val hours = totalSeconds / 3600
+  val minutes = (totalSeconds % 3600) / 60
+  val seconds = totalSeconds % 60
+  return if (hours > 0) {
+    "%d:%02d:%02d".format(hours, minutes, seconds)
+  } else {
+    "%d:%02d".format(minutes, seconds)
+  }
+}

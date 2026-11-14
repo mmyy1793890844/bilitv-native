@@ -387,7 +387,7 @@ private fun RecommendGrid(
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
 ) {
-  AdaptiveVideoGrid(
+  HomeVideoGridLite(
     videos = videos,
     firstItemFocusRequester = firstItemFocusRequester,
     restoredFocusIndex = restoredFocusIndex,
