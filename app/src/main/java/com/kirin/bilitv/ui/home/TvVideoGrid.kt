@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -147,6 +148,12 @@ internal fun TvVideoGrid(
   }
   var focusScrollJob by remember { mutableStateOf<Job?>(null) }
   var focusedIndex by remember { mutableIntStateOf(-1) }
+  // 只把「哪一行被聚焦」暴露给行级作用域：否则每行都直接读 focusedIndex，任意一次焦点变化会让
+  // 所有可见行一起重组 + 重新测量（实测 measureAndLayout 单次 205ms）。derivedStateOf 只在
+  // 行号真正变化时通知，最多两行重组。
+  val focusedRow by remember {
+    derivedStateOf { if (focusedIndex < 0) -1 else focusedIndex / columns }
+  }
   var navigationEntryTargetIndex by remember { mutableIntStateOf(0) }
   var rowScrollActive by remember { mutableStateOf(false) }
   var rowScrollGeneration by remember { mutableIntStateOf(0) }
@@ -336,7 +343,7 @@ internal fun TvVideoGrid(
           modifier = Modifier
             .fillMaxWidth()
             .zIndex(
-              if (focusedIndex >= 0 && focusedIndex / columns == row) {
+              if (focusedRow == row) {
                 BiliFocus.FocusedZIndex
               } else {
                 0f
