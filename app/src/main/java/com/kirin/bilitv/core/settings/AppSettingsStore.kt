@@ -13,11 +13,23 @@ import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.storage.biliDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 
 class AppSettingsStore(private val context: Context) {
   private val defaultVisualPerformanceMode by lazy(LazyThreadSafetyMode.NONE) {
     context.defaultVisualPerformanceMode()
+  }
+
+  private val cachedSnapshot = java.util.concurrent.atomic.AtomicReference<AppSettings?>(null)
+
+  /** 首帧同步快照：Application 启动时 warmUp() 填充，未填好前返回 null。 */
+  fun cachedSnapshotOrNull(): AppSettings? = cachedSnapshot.get()
+
+  /** 预热：把持久化设置读一次塞进内存快照，供首帧直接用（不阻塞首屏渲染）。 */
+  suspend fun warmUp() {
+    cachedSnapshot.set(settings.first())
   }
 
   val settings: Flow<AppSettings> = context.biliDataStore.data.map { preferences ->
@@ -59,7 +71,7 @@ class AppSettingsStore(private val context: Context) {
       liquidGlassCardsEnabled = liquidGlassCardsEnabled,
       enabledHomeSections = enabledSections,
     )
-  }
+  }.onEach { cachedSnapshot.set(it) }
 
   suspend fun setLowSpecMode(enabled: Boolean) {
     setVisualPerformanceMode(if (enabled) AppVisualPerformanceMode.Smooth else AppVisualPerformanceMode.Balanced)

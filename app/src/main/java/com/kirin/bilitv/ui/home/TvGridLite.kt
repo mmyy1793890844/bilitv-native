@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
 import com.kirin.bilitv.core.image.buildVideoThumbnailRequest
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.ui.i18n.convertChineseText
@@ -190,7 +192,13 @@ private fun TvVideoGridLite(
   // 禁止 animateScrollBy / animateScrollToItem / scrollToItem（那是"画面先滑框后跟"的老根因）。
   fun centerRow(index: Int) {
     if (index < 0) return
+    val targetRow = index / columns
     val layout = listState.layoutInfo
+    val visible = layout.visibleItemsInfo.firstOrNull { it.index == targetRow }
+    val fullyVisible = visible != null &&
+      visible.offset >= layout.viewportStartOffset &&
+      visible.offset + visible.size <= layout.viewportEndOffset
+    if (fullyVisible) return
     val rowPx = layout.visibleItemsInfo.firstOrNull()?.size
     val centerSlot = if (rowPx == null) {
       1
@@ -198,9 +206,39 @@ private fun TvVideoGridLite(
       ((layout.viewportEndOffset - layout.viewportStartOffset) / (rowPx + spacingPx))
         .coerceAtLeast(1) / 2
     }
-    val anchor = (index / columns - centerSlot).coerceAtLeast(0)
+    val anchor = (targetRow - centerSlot).coerceAtLeast(0)
     if (anchor != listState.firstVisibleItemIndex) {
       listState.requestScrollToItem(anchor)
+    }
+  }
+
+  // T-25：只预热选中行上下各一行的封面（显式 enqueue，320x180 + RGB565，与卡片同一 cache key）。
+  // 这不是 Lazy 的空闲帧预组合（LiteNoPrefetch 保持不动），只是把下一行要用的图提前放进 Coil 内存缓存，
+  // 让上下键滚到新行时不必等网络。
+  val tileImageContext = LocalContext.current
+  val tileImageLoader = tileImageContext.imageLoader
+  val prefetchedTileUrls = remember { mutableStateSetOf<String>() }
+  LaunchedEffect(selectedIndex, videos.size, performancePolicy.imageMemoryCacheEnabled) {
+    val currentRow = selectedIndex / columns
+    listOf(currentRow + 1, currentRow - 1).forEach { row ->
+      if (row < 0) return@forEach
+      val first = row * columns
+      if (first > videos.lastIndex) return@forEach
+      val last = (first + columns - 1).coerceAtMost(videos.lastIndex)
+      for (index in first..last) {
+        val url = videos[index].pic
+        if (url.isBlank() || !prefetchedTileUrls.add(url)) continue
+        tileImageLoader.enqueue(
+          buildVideoThumbnailRequest(
+            context = tileImageContext,
+            url = url,
+            widthPx = LiteCoverWidthPx,
+            heightPx = LiteCoverHeightPx,
+            allowRgb565 = true,
+            memoryCacheEnabled = performancePolicy.imageMemoryCacheEnabled,
+          ),
+        )
+      }
     }
   }
 
