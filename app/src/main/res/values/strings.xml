@@ -246,7 +246,13 @@
     <string name="player_speed_125">1.25 &#x500D;</string>
     <string name="player_speed_150">1.5 &#x500D;</string>
     <string name="player_speed_200">2.0 &#x500D;</string>
-    <string name="featured_hint_loop">播完自动重播  %1$s</string>
+    <string name="featured_info_views">%1$s 次播放</string>
+  <string name="featured_info_quality_unknown">清晰度未知</string>
+  <string name="featured_info_playing">播放中</string>
+  <string name="featured_info_paused">已暂停</string>
+  <string name="featured_info_danmaku_on">弹幕开</string>
+  <string name="featured_info_danmaku_off">弹幕关</string>
+  <string name="featured_hint_loop">播完自动重播  %1$s</string>
     <string name="featured_hint_auto_next">播完自动播下一条  %1$s</string>
     <string name="featured_hint_manual">播完按确认键播下一条  %1$s</string>
     <string name="settings_featured_completion_title">精选播完后</string>

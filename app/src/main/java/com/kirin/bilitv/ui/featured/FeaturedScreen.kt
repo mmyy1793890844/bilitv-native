@@ -5,18 +5,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,18 +42,28 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.model.durationText
+import com.kirin.bilitv.core.player.AirJumpSegment
+import com.kirin.bilitv.core.player.DanmakuEntry
+import com.kirin.bilitv.core.player.DanmakuSettings
+import com.kirin.bilitv.core.player.DanmakuSettingsStore
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.player.PlaybackRepository
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.i18n.convertChineseText
+import com.kirin.bilitv.ui.player.MiniProgressBar
+import com.kirin.bilitv.ui.player.PlayerDanmakuLayer
+import com.kirin.bilitv.ui.player.TvProgressBar
+import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
+import com.kirin.bilitv.ui.theme.BiliMotion
 import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
 import com.kirin.bilitv.ui.theme.LocalHomeColors
+import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 
 @Stable
@@ -77,14 +91,10 @@ internal fun FeaturedScreen(
   codecPreference: PlaybackCodecPreference,
   qualityPreference: PlaybackQualityPreference,
   completionBehavior: FeaturedCompletionBehavior,
+  danmakuSettingsStore: DanmakuSettingsStore,
   onMoveLeftToNav: () -> Boolean,
-  onBackToHome: () -> Unit,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
-
-  BackHandler {
-    onBackToHome()
-  }
 
   LaunchedEffect(viewModel) {
     viewModel.loadFirstPageIfEmpty()
@@ -130,6 +140,7 @@ internal fun FeaturedScreen(
     codecPreference = codecPreference,
     qualityPreference = qualityPreference,
     completionBehavior = completionBehavior,
+    danmakuSettingsStore = danmakuSettingsStore,
     onMoveLeftToNav = onMoveLeftToNav,
   )
 }
@@ -149,12 +160,29 @@ private fun FeaturedInlineFeed(
   codecPreference: PlaybackCodecPreference,
   qualityPreference: PlaybackQualityPreference,
   completionBehavior: FeaturedCompletionBehavior,
+  danmakuSettingsStore: DanmakuSettingsStore,
   onMoveLeftToNav: () -> Boolean,
 ) {
   var activeIndex by remember { mutableIntStateOf(0) }
   var manualNextToken by remember { mutableIntStateOf(0) }
   var stateText by remember { mutableStateOf("") }
   val contentFocusRequester = remember { FocusRequester() }
+
+  // T-26：控件层状态。controlsVisible=信息层/进度条可见；menuOpen=遥控器菜单键钉住的控件层；
+  // previewPositionMs=正在拖进度（非空时屏蔽上下切视频）。
+  var controlsVisible by remember { mutableStateOf(false) }
+  var menuOpen by remember { mutableStateOf(false) }
+  var previewPositionMs by remember { mutableStateOf<Long?>(null) }
+  var controlsTick by remember { mutableIntStateOf(0) }
+  var previewTick by remember { mutableIntStateOf(0) }
+  val playerHandle = remember { FeaturedPlayerHandle() }
+
+  val danmakuSettings by danmakuSettingsStore.settings.collectAsState(initial = DanmakuSettings())
+  var danmakuEntries by remember { mutableStateOf<List<DanmakuEntry>>(emptyList()) }
+  var danmakuSyncToken by remember { mutableLongStateOf(0L) }
+
+  val performancePolicy = LocalBiliPerformancePolicy.current
+  val airJumpSegments = remember { emptyList<AirJumpSegment>() }
 
   val restoredIndex = videos
     .indexOfFirst { video -> video.bvid == focusState.focusedVideoKey }
@@ -181,15 +209,100 @@ private fun FeaturedInlineFeed(
   val currentVideo = videos.getOrNull(activeIndex) ?: videos.first()
   val currentIndex = videos.indexOf(currentVideo).coerceAtLeast(0)
 
+  fun showControls(stickyMenu: Boolean = false) {
+    controlsVisible = true
+    if (stickyMenu) {
+      menuOpen = true
+    }
+    controlsTick += 1
+  }
+
+  fun hideControls() {
+    controlsVisible = false
+    menuOpen = false
+    previewPositionMs = null
+  }
+
+  fun commitPreviewSeek() {
+    val preview = previewPositionMs ?: return
+    previewPositionMs = null
+    val player = playerHandle.player ?: return
+    player.seekTo(preview.coerceAtLeast(0L))
+    player.play()
+    danmakuSyncToken += 1
+    controlsTick += 1
+  }
+
+  fun updatePreviewSeek(deltaMs: Long) {
+    val player = playerHandle.player ?: return
+    val duration = playerHandle.durationState.value.coerceAtLeast(0L)
+    val base = previewPositionMs ?: player.currentPosition.coerceAtLeast(0L)
+    val next = if (duration > 0L) {
+      (base + deltaMs).coerceIn(0L, duration)
+    } else {
+      (base + deltaMs).coerceAtLeast(0L)
+    }
+    previewPositionMs = next
+    previewTick += 1
+    controlsVisible = true
+  }
+
+  fun togglePlayPause() {
+    val player = playerHandle.player ?: return
+    if (player.isPlaying) {
+      player.pause()
+    } else {
+      player.play()
+    }
+  }
+
   fun moveBy(delta: Int) {
     val target = (currentIndex + delta).coerceIn(0, videos.lastIndex)
     if (target != currentIndex) {
       activeIndex = target
       focusState.focusedVideoIndex = target
       focusState.focusedVideoKey = videos[target].bvid
+      hideControls()
     }
     if (delta > 0 && target >= videos.lastIndex - FeaturedLoadMoreFocusThreshold && !endReached) {
       onLoadMore()
+    }
+  }
+
+  // 控件自动隐藏：4000ms（BiliMotion.PlayerControlsAutoHideMs）；菜单钉住或拖进度时不隐藏。
+  LaunchedEffect(controlsVisible, menuOpen, previewPositionMs, controlsTick) {
+    if (!controlsVisible || menuOpen || previewPositionMs != null) {
+      return@LaunchedEffect
+    }
+    delay(BiliMotion.PlayerControlsAutoHideMs)
+    controlsVisible = false
+  }
+
+  // 拖动后 1200ms 自动提交（BiliMotion.PlayerSeekPreviewAutoCommitMs）。
+  LaunchedEffect(previewPositionMs, previewTick) {
+    if (previewPositionMs == null) {
+      return@LaunchedEffect
+    }
+    delay(BiliMotion.PlayerSeekPreviewAutoCommitMs)
+    commitPreviewSeek()
+  }
+
+  // 弹幕：cid 变化 / 开关切换时重新拉取，并重置同步 token。
+  LaunchedEffect(playerHandle.resolvedCidState.value, danmakuSettings.enabled, currentVideo.bvid) {
+    val cid = playerHandle.resolvedCidState.value
+    danmakuEntries = if (!danmakuSettings.enabled || cid <= 0L) {
+      emptyList()
+    } else {
+      runCatching { playbackRepository.getDanmaku(cid) }.getOrDefault(emptyList())
+    }
+    danmakuSyncToken += 1
+  }
+
+  BackHandler {
+    when {
+      previewPositionMs != null -> previewPositionMs = null
+      menuOpen || controlsVisible -> hideControls()
+      else -> onMoveLeftToNav()
     }
   }
 
@@ -202,25 +315,73 @@ private fun FeaturedInlineFeed(
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
         }
+        val controlsLayerActive = controlsVisible || menuOpen || previewPositionMs != null
         when (event.key) {
-          Key.DirectionUp -> {
-            moveBy(-1)
+          Key.Menu -> {
+            if (menuOpen) {
+              hideControls()
+            } else {
+              showControls(stickyMenu = true)
+            }
             true
+          }
+          Key.DirectionUp -> {
+            if (previewPositionMs != null) {
+              // 拖进度期间屏蔽上下切视频
+              true
+            } else if (controlsLayerActive) {
+              showControls()
+              true
+            } else {
+              moveBy(-1)
+              true
+            }
           }
           Key.DirectionDown -> {
-            moveBy(1)
-            true
+            if (previewPositionMs != null) {
+              true
+            } else if (controlsLayerActive) {
+              showControls()
+              true
+            } else {
+              moveBy(1)
+              true
+            }
           }
-          Key.DirectionLeft -> onMoveLeftToNav()
-          Key.DirectionRight -> false
-          Key.DirectionCenter,
-          Key.NumPadEnter,
-          Key.Enter -> {
-            if (completionBehavior == FeaturedCompletionBehavior.Manual) {
-              manualNextToken += 1
+          Key.DirectionLeft -> {
+            if (controlsLayerActive) {
+              updatePreviewSeek(-FeaturedSeekStepMs)
+              true
+            } else {
+              onMoveLeftToNav()
+            }
+          }
+          Key.DirectionRight -> {
+            if (controlsLayerActive) {
+              updatePreviewSeek(FeaturedSeekStepMs)
               true
             } else {
               false
+            }
+          }
+          Key.DirectionCenter,
+          Key.NumPadEnter,
+          Key.Enter -> {
+            when {
+              previewPositionMs != null -> {
+                commitPreviewSeek()
+                true
+              }
+              controlsLayerActive -> {
+                togglePlayPause()
+                showControls()
+                true
+              }
+              completionBehavior == FeaturedCompletionBehavior.Manual -> {
+                manualNextToken += 1
+                true
+              }
+              else -> false
             }
           }
           else -> false
@@ -241,25 +402,50 @@ private fun FeaturedInlineFeed(
         qualityPreference = qualityPreference,
         completionBehavior = completionBehavior,
         manualNextToken = manualNextToken,
+        handle = playerHandle,
         onAutoNext = { moveBy(1) },
         onStateText = { text -> stateText = text },
       )
-      // 信息区：标题 / UP主 / 时长 + 操作提示，叠在画面下缘，不遮挡主体画面
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .align(Alignment.BottomStart)
-          .background(
-            Brush.verticalGradient(
-              colors = listOf(
-                BiliColors.OverlayTransparent,
-                BiliColors.OverlayScrim,
+
+      // 弹幕：与全屏同一个 PlayerDanmakuLayer，开关沿用现有设置。
+      PlayerDanmakuLayer(
+        entries = danmakuEntries,
+        settings = danmakuSettings,
+        positionState = playerHandle.positionState,
+        syncToken = danmakuSyncToken,
+        isPlaying = playerHandle.isPlayingState.value,
+        playbackSpeed = 1f,
+        lowSpecMode = performancePolicy.lowSpecMode,
+      )
+
+      // 控件层：隐藏时只剩极简 mini 进度条（与全屏一致）。
+      if (!controlsVisible) {
+        MiniProgressBar(
+          positionState = playerHandle.positionState,
+          durationState = playerHandle.durationState,
+          airJumpSegments = airJumpSegments,
+          modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(horizontal = BiliSizing.ContentPadding),
+        )
+      }
+
+      if (controlsVisible) {
+        // 顶部信息层：标题 / UP主 / 播放量 / 清晰度+编码 / 播放状态 / 弹幕状态
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .align(Alignment.TopStart)
+            .background(
+              Brush.verticalGradient(
+                colors = listOf(
+                  BiliColors.OverlayScrim,
+                  BiliColors.OverlayTransparent,
+                ),
               ),
-            ),
-          )
-          .padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Lg),
-      ) {
-        Column {
+            )
+            .padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Lg),
+        ) {
           Text(
             text = convertChineseText(currentVideo.title),
             color = LocalHomeColors.current.textPrimary,
@@ -273,6 +459,7 @@ private fun FeaturedInlineFeed(
             text = listOf(
               convertChineseText(currentVideo.ownerName),
               currentVideo.durationText(),
+              stringResource(R.string.featured_info_views, currentVideo.view),
             ).filter { text -> text.isNotBlank() }.joinToString(separator = MetaSeparator),
             color = LocalHomeColors.current.textSecondary,
             fontSize = BiliTypography.Body,
@@ -281,23 +468,86 @@ private fun FeaturedInlineFeed(
           )
           Spacer(modifier = Modifier.height(BiliSpacing.Xs))
           Text(
-            text = buildHintText(
-              completionBehavior = completionBehavior,
-              index = currentIndex,
-              total = videos.size,
-              stateText = stateText,
-            ),
+            text = listOf(
+              stateText.takeIf { text -> text.isNotBlank() } ?: stringResource(R.string.featured_info_quality_unknown),
+              if (playerHandle.isPlayingState.value) {
+                stringResource(R.string.featured_info_playing)
+              } else {
+                stringResource(R.string.featured_info_paused)
+              },
+              if (danmakuSettings.enabled) {
+                stringResource(R.string.featured_info_danmaku_on)
+              } else {
+                stringResource(R.string.featured_info_danmaku_off)
+              },
+            ).joinToString(separator = MetaSeparator),
             color = LocalHomeColors.current.textSecondary,
             fontSize = BiliTypography.Body,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-              .background(
-                color = BiliColors.Surface.copy(alpha = HintBackgroundAlpha),
-                shape = RoundedCornerShape(BiliRadius.Pill),
-              )
-              .padding(horizontal = BiliSpacing.Md, vertical = BiliSpacing.Xs),
           )
+        }
+
+        // 底部操作层：进度条 + 时间 / 提示
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .align(Alignment.BottomStart)
+            .background(
+              Brush.verticalGradient(
+                colors = listOf(
+                  BiliColors.OverlayTransparent,
+                  BiliColors.OverlayScrim,
+                ),
+              ),
+            )
+            .padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Lg),
+        ) {
+          Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(
+                text = formatFeaturedTime(previewPositionMs ?: playerHandle.positionState.value),
+                color = LocalHomeColors.current.textPrimary,
+                fontSize = BiliTypography.Body,
+                fontWeight = FontWeight.Bold,
+              )
+              Spacer(modifier = Modifier.width(BiliSpacing.Sm))
+              TvProgressBar(
+                positionState = playerHandle.positionState,
+                durationState = playerHandle.durationState,
+                bufferedPercentageState = playerHandle.bufferedState,
+                airJumpSegments = airJumpSegments,
+                isFocused = previewPositionMs != null,
+                previewPositionMs = previewPositionMs,
+                modifier = Modifier.weight(1f),
+              )
+              Spacer(modifier = Modifier.width(BiliSpacing.Sm))
+              Text(
+                text = formatFeaturedTime(playerHandle.durationState.value),
+                color = LocalHomeColors.current.textSecondary,
+                fontSize = BiliTypography.Body,
+              )
+            }
+            Spacer(modifier = Modifier.height(BiliSpacing.Xs))
+            Text(
+              text = buildHintText(
+                completionBehavior = completionBehavior,
+                index = currentIndex,
+                total = videos.size,
+                stateText = stateText,
+              ),
+              color = LocalHomeColors.current.textSecondary,
+              fontSize = BiliTypography.Body,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .background(
+                  color = BiliColors.Surface.copy(alpha = HintBackgroundAlpha),
+                  shape = RoundedCornerShape(BiliRadius.Pill),
+                )
+                .padding(horizontal = BiliSpacing.Md, vertical = BiliSpacing.Xs),
+            )
+          }
         }
       }
     }
@@ -322,6 +572,20 @@ private fun buildHintText(
   } + stateText.takeIf { text -> text.isNotBlank() }?.let { text -> "  ·  $text" }.orEmpty()
 }
 
+/** 位置/时长显示：mm:ss / h:mm:ss，与全屏播放器同一格式。 */
+private fun formatFeaturedTime(positionMs: Long): String {
+  val totalSeconds = (positionMs.coerceAtLeast(0L) / 1000L)
+  val hours = totalSeconds / 3600L
+  val minutes = (totalSeconds % 3600L) / 60L
+  val seconds = totalSeconds % 60L
+  return if (hours > 0L) {
+    "%d:%02d:%02d".format(hours, minutes, seconds)
+  } else {
+    "%02d:%02d".format(minutes, seconds)
+  }
+}
+
 private const val FeaturedLoadMoreFocusThreshold = 2
+private const val FeaturedSeekStepMs = 10_000L
 private const val MetaSeparator = "  ·  "
 private const val HintBackgroundAlpha = 0.55f

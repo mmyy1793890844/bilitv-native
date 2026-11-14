@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,7 +30,25 @@ import com.kirin.bilitv.core.player.PlaybackRequest
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.ui.player.buildDashMediaItem
 import com.kirin.bilitv.ui.theme.BiliColors
+import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
+
+/**
+ * T-26：精选内嵌播放器对外句柄。
+ *
+ * 把 player 与 position/duration/buffered/isPlaying/cid 暴露给上层，用于进度条、弹幕与信息层。
+ * 位置用 500ms 轮询（[com.kirin.bilitv.ui.theme.BiliMotion.PlayerProgressUpdateMs]），
+ * 不做每帧读取，避免给渲染路径加固定开销。
+ */
+@Stable
+internal class FeaturedPlayerHandle {
+  var player by mutableStateOf<ExoPlayer?>(null)
+  val positionState = mutableStateOf(0L)
+  val durationState = mutableStateOf(0L)
+  val bufferedState = mutableStateOf(0L)
+  val isPlayingState = mutableStateOf(false)
+  val resolvedCidState = mutableLongStateOf(0L)
+}
 
 /**
  * 精选页内嵌播放器（抖音式：就地播放、上下切片即播）。
@@ -47,16 +67,35 @@ internal fun FeaturedInlinePlayer(
   qualityPreference: PlaybackQualityPreference,
   completionBehavior: FeaturedCompletionBehavior,
   manualNextToken: Int,
+  handle: FeaturedPlayerHandle,
   onAutoNext: () -> Unit,
   onStateText: (String) -> Unit = {},
+  onCidResolved: (Long) -> Unit = {},
 ) {
   val context = LocalContext.current
   val player = remember { ExoPlayer.Builder(context).build() }
   var pendingManualNext by remember { mutableStateOf(false) }
   val latestAutoNext by rememberUpdatedState(onAutoNext)
+  val latestCidResolved by rememberUpdatedState(onCidResolved)
 
-  DisposableEffect(player) {
-    onDispose { player.release() }
+  DisposableEffect(player, handle) {
+    handle.player = player
+    onDispose {
+      handle.player = null
+      handle.isPlayingState.value = false
+      player.release()
+    }
+  }
+
+  // 位置/时长/缓冲/播放状态：500ms 轮询，只在播放器存活期间跑。
+  LaunchedEffect(player, handle) {
+    while (true) {
+      handle.positionState.value = player.currentPosition.coerceAtLeast(0L)
+      handle.durationState.value = player.duration.coerceAtLeast(0L)
+      handle.bufferedState.value = player.bufferedPercentage.toLong().coerceAtLeast(0L)
+      handle.isPlayingState.value = player.isPlaying
+      delay(PlayerProgressPollMs)
+    }
   }
 
   DisposableEffect(player, completionBehavior) {
@@ -89,6 +128,7 @@ internal fun FeaturedInlinePlayer(
 
   LaunchedEffect(video.bvid, codecPreference, qualityPreference) {
     pendingManualNext = false
+    handle.resolvedCidState.value = 0L
     player.stop()
     player.clearMediaItems()
     onStateText("")
@@ -98,6 +138,8 @@ internal fun FeaturedInlinePlayer(
       onStateText(InlineMissingCidMessage)
       return@LaunchedEffect
     }
+    handle.resolvedCidState.value = inlineCid
+    latestCidResolved(inlineCid)
     val info = runCatching {
       playbackRepository.getPlaybackInfo(
         request = video.toInlinePlaybackRequest(cid = inlineCid),
@@ -135,6 +177,9 @@ internal fun FeaturedInlinePlayer(
 
 /** 精选页内嵌播放用：不续播历史进度，点进去从 0 开始（刷抖音手感）。 */
 private const val InlineMissingCidMessage = "无法解析该视频 cid"
+
+/** 位置轮询间隔：与全屏播放器的进度刷新节拍一致（BiliMotion.PlayerProgressUpdateMs）。 */
+private const val PlayerProgressPollMs = 500L
 
 private fun VideoSummary.toInlinePlaybackRequest(cid: Long): PlaybackRequest {
   return PlaybackRequest(

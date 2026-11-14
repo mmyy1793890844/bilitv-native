@@ -679,10 +679,8 @@ fun BiliTvApp(
                   codecPreference = effectivePlaybackCodecPreference,
                   qualityPreference = settings.playbackQualityPreference,
                   completionBehavior = settings.featuredCompletionBehavior,
+                  danmakuSettingsStore = danmakuSettingsStore,
                   onMoveLeftToNav = ::requestSidebarFocus,
-                  onBackToHome = {
-                    moveIntoDestination(AppDestination.Recommend)
-                  },
                 )
                 AppDestination.Search -> SearchScreen(
                   viewModel = searchViewModel,

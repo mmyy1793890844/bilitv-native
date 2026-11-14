@@ -1064,7 +1064,7 @@ private fun PlayerTimeText(
 }
 
 @Composable
-private fun TvProgressBar(
+internal fun TvProgressBar(
   positionState: State<Long>,
   durationState: State<Long>,
   bufferedPercentageState: State<Long>,
@@ -1140,7 +1140,7 @@ private fun TvProgressBar(
 }
 
 @Composable
-private fun MiniProgressBar(
+internal fun MiniProgressBar(
   positionState: State<Long>,
   durationState: State<Long>,
   airJumpSegments: List<AirJumpSegment>,
