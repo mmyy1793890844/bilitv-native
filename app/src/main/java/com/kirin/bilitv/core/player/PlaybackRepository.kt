@@ -311,12 +311,21 @@ class PlaybackRepository(
   }
 
   private fun JsonObject.toPlaybackTrack(): PlaybackTrack {
+    val rawBaseUrl = string("baseUrl").ifBlank { string("base_url") }
+    val rawBackupUrls = ((this["backupUrl"] ?: this["backup_url"]) as? JsonArray)
+      ?.mapNotNull { element -> element.toString().trim('"').takeIf(String::isNotBlank) }
+      .orEmpty()
+    val httpCdnBaseUrl = rawBackupUrls
+      .firstOrNull { url -> !url.isMcdnP2pHost() }
+      ?.takeIf { rawBaseUrl.isMcdnP2pHost() }
+    val baseUrl = httpCdnBaseUrl ?: rawBaseUrl
+    if (httpCdnBaseUrl != null) {
+      Log.i(PlaybackLogTag, "playurl track fallback id=${int("id")} from=mcdn to=httpCdn")
+    }
     return PlaybackTrack(
       id = int("id"),
-      baseUrl = string("baseUrl").ifBlank { string("base_url") },
-      backupUrls = ((this["backupUrl"] ?: this["backup_url"]) as? JsonArray)
-        ?.mapNotNull { element -> element.toString().trim('"').takeIf(String::isNotBlank) }
-        .orEmpty(),
+      baseUrl = baseUrl,
+      backupUrls = rawBackupUrls.filter { url -> !url.isMcdnP2pHost() },
       bandwidth = int("bandwidth"),
       codecs = string("codecs"),
       width = int("width"),
@@ -331,6 +340,11 @@ class PlaybackRepository(
           ?: "0-0",
       ),
     )
+  }
+
+  private fun String.isMcdnP2pHost(): Boolean {
+    val host = runCatching { java.net.URI(this).host.orEmpty() }.getOrDefault("")
+    return host.contains("mcdn.bilivideo") || contains("mcdn.bilivideo")
   }
 
   private fun JsonObject.rangeString(name: String): String? {
