@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListPrefetchScope
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
+import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
+
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -69,8 +74,27 @@ internal class TvGridFocusRestoreTargetTracker {
   }
 }
 
+
+// T-20261115-20 根因3：Compose 懒惰列表的空闲帧预组合（compose:lazy:prefetch:idle_frame，
+// 实测单次最长 874ms）会把主线程占住，按键事件在队列里等它 → 用户感知的"不跟手"。
+// 这里换入空策略：滚动 / 可见项变化 / Nested 预取都不做，列表只按需组合当前可见项。
+// 代价：滚动时第一次进入视口的行要在滚动手势里组合（已用 gfxinfo 复核，见 26 号文档）。
+@OptIn(ExperimentalFoundationApi::class)
+private object NoLazyListPrefetch : LazyListPrefetchStrategy {
+  override fun LazyListPrefetchScope.onScroll(
+    delta: Float,
+    layoutInfo: LazyListLayoutInfo,
+  ) = Unit
+
+  override fun LazyListPrefetchScope.onVisibleItemsUpdated(layoutInfo: LazyListLayoutInfo) = Unit
+
+  override fun NestedPrefetchScope.onNestedPrefetch(index: Int) = Unit
+}
+
 internal data class TvGridVisibleRow(
   val index: Int,
+
+
   val offset: Int,
   val size: Int,
 )
@@ -135,7 +159,10 @@ internal fun TvVideoGrid(
   } else {
     restoreTargetIndex / columns
   }
-  val listState = rememberLazyListState(initialFirstVisibleItemIndex = restoreTargetRow)
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = restoreTargetRow,
+    prefetchStrategy = NoLazyListPrefetch,
+  )
   val coroutineScope = rememberCoroutineScope()
   val performancePolicy = LocalBiliPerformancePolicy.current
   val density = LocalDensity.current
