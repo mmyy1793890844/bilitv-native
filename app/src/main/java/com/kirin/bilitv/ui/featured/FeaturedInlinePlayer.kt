@@ -1,6 +1,7 @@
 package com.kirin.bilitv.ui.featured
 
 import android.view.SurfaceView
+import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
@@ -48,6 +50,8 @@ internal class FeaturedPlayerHandle {
   val bufferedState = mutableStateOf(0L)
   val isPlayingState = mutableStateOf(false)
   val resolvedCidState = mutableLongStateOf(0L)
+  /** 视频真实分辨率（0,0 表示还没解出），用于按片源宽高比自适应容器。 */
+  val videoSizeState = mutableStateOf(IntSize.Zero)
 }
 
 /**
@@ -94,6 +98,8 @@ internal fun FeaturedInlinePlayer(
       handle.durationState.value = player.duration.coerceAtLeast(0L)
       handle.bufferedState.value = player.bufferedPercentage.toLong().coerceAtLeast(0L)
       handle.isPlayingState.value = player.isPlaying
+      val videoSize = player.videoSize
+      handle.videoSizeState.value = IntSize(videoSize.width, videoSize.height)
       delay(PlayerProgressPollMs)
     }
   }
@@ -168,7 +174,11 @@ internal fun FeaturedInlinePlayer(
   Box(modifier = Modifier.fillMaxSize().background(BiliColors.Surface)) {
     AndroidView(
       factory = { viewContext ->
-        SurfaceView(viewContext).also { view -> player.setVideoSurfaceView(view) }
+        if (DiagUseTextureView) {
+          TextureView(viewContext).also { view -> player.setVideoTextureView(view) }
+        } else {
+          SurfaceView(viewContext).also { view -> player.setVideoSurfaceView(view) }
+        }
       },
       modifier = Modifier.fillMaxSize(),
     )
@@ -180,6 +190,9 @@ private const val InlineMissingCidMessage = "无法解析该视频 cid"
 
 /** 位置轮询间隔：与全屏播放器的进度刷新节拍一致（BiliMotion.PlayerProgressUpdateMs）。 */
 private const val PlayerProgressPollMs = 500L
+
+/** 临时诊断开关：仅用于截图取证（screencap 抓不到 SurfaceView 硬件层）。产品默认 false。 */
+private const val DiagUseTextureView = false
 
 private fun VideoSummary.toInlinePlaybackRequest(cid: Long): PlaybackRequest {
   return PlaybackRequest(

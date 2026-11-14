@@ -1,12 +1,14 @@
 package com.kirin.bilitv.ui.featured
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,10 +29,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -298,12 +305,15 @@ private fun FeaturedInlineFeed(
     danmakuSyncToken += 1
   }
 
+  // 返回键：一次按键内先清控件层状态，再立刻把焦点交给侧栏。
+  fun backToSidebar() {
+    previewPositionMs = null
+    hideControls()
+    onMoveLeftToNav()
+  }
+
   BackHandler {
-    when {
-      previewPositionMs != null -> previewPositionMs = null
-      menuOpen || controlsVisible -> hideControls()
-      else -> onMoveLeftToNav()
-    }
+    backToSidebar()
   }
 
   Box(
@@ -348,6 +358,15 @@ private fun FeaturedInlineFeed(
               true
             }
           }
+          Key.MediaPlayPause -> {
+            togglePlayPause()
+            showControls()
+            true
+          }
+          Key.Back -> {
+            backToSidebar()
+            true
+          }
           Key.DirectionLeft -> {
             if (controlsLayerActive) {
               updatePreviewSeek(-FeaturedSeekStepMs)
@@ -389,11 +408,29 @@ private fun FeaturedInlineFeed(
       },
   ) {
     // 视频：内容区就地播放（侧栏由 AppShell 保留，不跳全屏 PlayerScreen）
+    val videoSize = playerHandle.videoSizeState.value
+    val videoAspect = if (videoSize.width > 0 && videoSize.height > 0) {
+      videoSize.width.toFloat() / videoSize.height.toFloat()
+    } else {
+      0f
+    }
     Box(
       modifier = Modifier
         .fillMaxSize()
+        .background(
+          Brush.verticalGradient(
+            colors = listOf(BiliColors.Background, BiliColors.Surface),
+          ),
+        )
         .padding(start = BiliSizing.ContentPadding, end = BiliSizing.ContentPadding),
     ) {
+      // 画面框：按片源真实像素宽高比自适应、居中，SurfaceView 本体不做任何变换（AGENTS.md）。
+      Box(
+        modifier = Modifier
+          .align(Alignment.Center)
+          .fillMaxSize()
+          .then(if (videoAspect > 0f) Modifier.aspectRatio(videoAspect) else Modifier),
+      ) {
       FeaturedInlinePlayer(
         video = currentVideo,
         playbackRepository = playbackRepository,
@@ -417,6 +454,10 @@ private fun FeaturedInlineFeed(
         playbackSpeed = 1f,
         lowSpecMode = performancePolicy.lowSpecMode,
       )
+
+        // 圆角装饰层：SurfaceView 是独立 surface，外层 clip 裁不到；用同底色角块把四角压圆。
+        VideoFrameCorners(modifier = Modifier.matchParentSize())
+      }
 
       // 控件层：隐藏时只剩极简 mini 进度条（与全屏一致）。
       if (!controlsVisible) {
@@ -449,12 +490,12 @@ private fun FeaturedInlineFeed(
           Text(
             text = convertChineseText(currentVideo.title),
             color = LocalHomeColors.current.textPrimary,
-            fontSize = BiliTypography.ScreenTitle,
+            fontSize = BiliTypography.PlayerTitle,
             fontWeight = FontWeight.Bold,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          Spacer(modifier = Modifier.height(BiliSpacing.Sm))
+          Spacer(modifier = Modifier.height(BiliSpacing.Xs))
           Text(
             text = listOf(
               convertChineseText(currentVideo.ownerName),
@@ -462,7 +503,7 @@ private fun FeaturedInlineFeed(
               stringResource(R.string.featured_info_views, currentVideo.view),
             ).filter { text -> text.isNotBlank() }.joinToString(separator = MetaSeparator),
             color = LocalHomeColors.current.textSecondary,
-            fontSize = BiliTypography.Body,
+            fontSize = BiliTypography.PlayerMeta,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -482,7 +523,7 @@ private fun FeaturedInlineFeed(
               },
             ).joinToString(separator = MetaSeparator),
             color = LocalHomeColors.current.textSecondary,
-            fontSize = BiliTypography.Body,
+            fontSize = BiliTypography.PlayerStatus,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -570,6 +611,33 @@ private fun buildHintText(
     FeaturedCompletionBehavior.Manual ->
       stringResource(R.string.featured_hint_manual, position)
   } + stateText.takeIf { text -> text.isNotBlank() }?.let { text -> "  ·  $text" }.orEmpty()
+}
+
+@Composable
+private fun VideoFrameCorners(modifier: Modifier = Modifier) {
+  val radiusPx = with(LocalDensity.current) { BiliRadius.Panel.toPx() }
+  Canvas(modifier = modifier) {
+    val r = radiusPx.coerceAtMost(minOf(size.width, size.height) / 2f)
+    if (r <= 0f) {
+      return@Canvas
+    }
+    val corners = listOf(
+      Offset(0f, 0f) to Rect(0f, 0f, r, r),
+      Offset(size.width - r, 0f) to Rect(size.width - r, 0f, size.width, r),
+      Offset(0f, size.height - r) to Rect(0f, size.height - r, r, size.height),
+      Offset(size.width - r, size.height - r) to Rect(size.width - r, size.height - r, size.width, size.height),
+    )
+    corners.forEach { (origin, square) ->
+      val squarePath = Path().apply { addRect(square) }
+      val arcPath = Path().apply {
+        val cx = if (origin.x > 0f) square.left else square.left + r
+        val cy = if (origin.y > 0f) square.top else square.top + r
+        addOval(Rect(cx - r, cy - r, cx + r, cy + r))
+      }
+      val mask = Path().apply { op(squarePath, arcPath, PathOperation.Difference) }
+      drawPath(mask, color = BiliColors.Background)
+    }
+  }
 }
 
 /** 位置/时长显示：mm:ss / h:mm:ss，与全屏播放器同一格式。 */
