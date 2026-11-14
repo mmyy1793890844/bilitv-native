@@ -1,6 +1,6 @@
 # BiliTVNative 开发进度
 
-最后更新：2026-07-13
+最后更新：2026-11-14
 
 ## 更新规则
 
@@ -295,3 +295,5 @@
 | P9-51 | 首页普通分区接口 404 修复 | Done | 普通分区从已统一返回业务码 `-404` 的 `/x/web-interface/dynamic/region` 切换到支持现有 `rid/pn/ps` 分页和 `archives` 映射的 `/x/web-interface/newlist`；推荐与热门接口保持不变；番剧、电影、游戏、知识、科技、音乐、舞蹈、生活、美食、动画 10 个现有 TID 实时抽查均返回 `code=0` 和 20 条数据，完整 JVM 单测与 `assembleDebug` 通过 |
 | P9-52 | 应用补丁版本递增 | Done | `versionName` 从 `1.0.0` 更新为 `1.0.1`，`versionCode` 从 `100` 更新为 `101`；`assembleDebug` 通过 |
 | P9-53 | 平板统一使用左侧导航布局 | Done | `AdaptiveAppScaffold` 不再按 Remote/Touch 切换应用壳，电视、平板和手机横屏统一复用图二所示的 `TvAppScaffold` 左侧导航；删除顶部导航专用 `TouchAppScaffold`，平板仍保留 Touch 网格分页、触摸搜索和播放器手势，不改成遥控器输入模式；Remote/Touch Compose 冒烟测试均改为验证左侧导航，完整 JVM 单测、Android 测试编译、默认 Debug 与 x86_64 Debug 构建通过，已安装到 `127.0.0.1:16384` 并截图确认左侧栏生效，最近日志未见 `AndroidRuntime` / `FATAL EXCEPTION` |
+
+| P9-54 | 精选板块（侧栏入口 + 单列无限流） | Done | 新增 `ui/featured/FeaturedViewModel.kt` 与 `FeaturedScreen.kt`，复用 `VideoRepository.getRecommendVideos(idx)` 按 `fresh_idx` 逐页递增、bvid 去重、接近末尾自动翻页；`AppDestination` 增 `Featured`，`AppShellFocusState` 增 `featuredFocusRequester` 与焦点恢复，`AppShell` 四处穷尽 when 全部补齐并接入返回首页；`strings.xml` 增 `nav_featured`，新增 24dp `ic_nav_featured.xml`，`BiliImageSizing` 增全屏封面尺寸；`gradle.properties` 增 `android.overridePathCheck=true` 以适配中文路径；`assembleDebug` 两次通过（4m52s / 11s），TCL 卫士 TRIM INSTAL 装机后 `lastUpdateTime` 18:14:49→20:12:51，侧栏「精选」选中可刷出视频流、返回回首页不退出，`logcat` FATAL 计数 0 |

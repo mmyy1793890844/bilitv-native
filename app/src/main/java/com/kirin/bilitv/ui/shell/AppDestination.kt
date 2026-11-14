@@ -9,6 +9,7 @@ enum class AppDestination(
 ) {
   Search(R.string.nav_search, R.drawable.ic_nav_search),
   Recommend(R.string.nav_recommend, R.drawable.ic_nav_home),
+  Featured(R.string.nav_featured, R.drawable.ic_nav_featured),
   Dynamic(R.string.nav_dynamic, R.drawable.ic_nav_dynamic),
   History(R.string.nav_history, R.drawable.ic_nav_history),
   Settings(R.string.nav_settings, R.drawable.ic_nav_settings),

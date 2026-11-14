@@ -12,6 +12,7 @@ internal class AppShellFocusState {
   val accountFocusRequester = FocusRequester()
   val navFocusRequesters = AppDestination.entries.associateWith { FocusRequester() }
   val contentFocusRequester = FocusRequester()
+  val featuredFocusRequester = FocusRequester()
   val searchFocusRequester = FocusRequester()
   val dynamicFocusRequester = FocusRequester()
   val historyFocusRequester = FocusRequester()
@@ -32,6 +33,7 @@ internal class AppShellFocusState {
     return runCatching {
       when (destination) {
         AppDestination.Recommend -> contentFocusRequester.requestFocus()
+        AppDestination.Featured -> featuredFocusRequester.requestFocus()
         AppDestination.Search -> searchFocusRequester.requestFocus()
         AppDestination.Dynamic -> dynamicFocusRequester.requestFocus()
         AppDestination.History -> historyFocusRequester.requestFocus()
@@ -78,6 +80,9 @@ internal class AppShellFocusState {
   }
 
   private fun AppDestination.usesGridFocusRestore(): Boolean {
-    return this == AppDestination.Recommend || this == AppDestination.Dynamic || this == AppDestination.History
+    return this == AppDestination.Recommend ||
+      this == AppDestination.Featured ||
+      this == AppDestination.Dynamic ||
+      this == AppDestination.History
   }
 }

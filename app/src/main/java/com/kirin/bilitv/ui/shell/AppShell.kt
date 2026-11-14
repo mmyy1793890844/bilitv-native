@@ -76,6 +76,9 @@ import com.kirin.bilitv.ui.feed.DynamicFeedViewModel
 import com.kirin.bilitv.ui.feed.HistoryFeedScreen
 import com.kirin.bilitv.ui.feed.HistoryFeedViewModel
 import com.kirin.bilitv.ui.feed.UserFeedFocusState
+import com.kirin.bilitv.ui.featured.FeaturedFocusState
+import com.kirin.bilitv.ui.featured.FeaturedScreen
+import com.kirin.bilitv.ui.featured.FeaturedViewModel
 import com.kirin.bilitv.ui.home.RecommendFocusState
 import com.kirin.bilitv.ui.home.RecommendScreen
 import com.kirin.bilitv.ui.home.RecommendViewModel
@@ -194,6 +197,11 @@ fun BiliTvApp(
       RecommendViewModel.factory(videoRepository)
     },
   )
+  val featuredViewModel: FeaturedViewModel = viewModel(
+    factory = remember(videoRepository) {
+      FeaturedViewModel.factory(videoRepository)
+    },
+  )
   val searchViewModel: SearchViewModel = viewModel(
     factory = remember(videoRepository, searchHistoryStore) {
       SearchViewModel.factory(
@@ -224,6 +232,7 @@ fun BiliTvApp(
   val coroutineScope = rememberCoroutineScope()
   val shellFocusState = remember { AppShellFocusState() }
   val recommendFocusState = remember { RecommendFocusState() }
+  val featuredFocusState = remember { FeaturedFocusState() }
   val dynamicFeedFocusState = remember { UserFeedFocusState() }
   val historyFeedFocusState = remember { UserFeedFocusState() }
   val searchFocusState = remember { SearchFocusState() }
@@ -232,6 +241,7 @@ fun BiliTvApp(
     mutableStateOf(tvInteractionEnabled && playbackRequest == null)
   }
   var recommendManualRefreshKey by rememberSaveable { mutableStateOf(0) }
+  var featuredManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var dynamicManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var historyManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var lastAppExitBackPressMs by remember { mutableStateOf(0L) }
@@ -271,6 +281,7 @@ fun BiliTvApp(
   fun requestManualRefresh(destination: AppDestination) {
     when (destination) {
       AppDestination.Recommend -> recommendManualRefreshKey += 1
+      AppDestination.Featured -> featuredManualRefreshKey += 1
       AppDestination.Dynamic -> dynamicManualRefreshKey += 1
       AppDestination.History -> historyManualRefreshKey += 1
       else -> Unit
@@ -442,6 +453,11 @@ fun BiliTvApp(
           index = searchFocusState.focusedResultIndex,
           key = searchFocusState.focusedResultKey,
         )
+        AppDestination.Featured -> PlaybackFocusOrigin(
+          destination = selectedDestination,
+          index = featuredFocusState.focusedVideoIndex,
+          key = featuredFocusState.focusedVideoKey,
+        )
         AppDestination.Dynamic -> PlaybackFocusOrigin(
           destination = selectedDestination,
           index = dynamicFeedFocusState.focusedVideoIndex,
@@ -499,6 +515,10 @@ fun BiliTvApp(
           AppDestination.Search -> {
             searchFocusState.focusedResultIndex = origin.index
             searchFocusState.focusedResultKey = origin.key
+          }
+          AppDestination.Featured -> {
+            featuredFocusState.focusedVideoIndex = origin.index
+            featuredFocusState.focusedVideoKey = origin.key
           }
           AppDestination.Dynamic -> {
             dynamicFeedFocusState.focusedVideoIndex = origin.index
@@ -657,6 +677,23 @@ fun BiliTvApp(
                     initialHomeFocusPending = false
                   },
                   onMoveLeftToNav = ::requestSidebarFocus,
+                  onVideoSelected = { video ->
+                    startPlaybackFromCard(video)
+                  },
+                )
+                AppDestination.Featured -> FeaturedScreen(
+                  viewModel = featuredViewModel,
+                  focusState = featuredFocusState,
+                  firstItemFocusRequester = shellFocusState.featuredFocusRequester,
+                  manualRefreshKey = featuredManualRefreshKey,
+                  restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.Featured),
+                  onRestoreFocusHandled = { key ->
+                    shellFocusState.clearFocusRestoreRequest(AppDestination.Featured, key)
+                  },
+                  onMoveLeftToNav = ::requestSidebarFocus,
+                  onBackToHome = {
+                    moveIntoDestination(AppDestination.Recommend)
+                  },
                   onVideoSelected = { video ->
                     startPlaybackFromCard(video)
                   },
