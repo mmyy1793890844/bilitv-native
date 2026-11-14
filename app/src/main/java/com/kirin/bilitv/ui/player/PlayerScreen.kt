@@ -76,6 +76,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -83,7 +84,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -238,14 +241,29 @@ fun PlayerScreen(
   val completionReported = playerCompletionCoordinator.reported
   val controlsFocusRequester = remember { FocusRequester() }
   val player = remember {
+    // A2/A8：编解码回退打开（H.265 硬解失败时降级出画，不报 Source error）；
+    // 用 media3 自带的 setWakeMode 保屏，去掉手写 SCREEN_BRIGHT_WAKE_LOCK（长播省电/不烧屏）；
+    // A4：4K 长 GOP 用 CLOSEST_SYNC seek，不用 EXACT。
+    val renderersFactory = DefaultRenderersFactory(context)
+      .setEnableDecoderFallback(true)
+      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
     ExoPlayer.Builder(context)
+      .setRenderersFactory(renderersFactory)
       .setLoadControl(createTvPlaybackLoadControl())
+      .setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(C.USAGE_MEDIA)
+          .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+          .build(),
+        true,
+      )
+      .setWakeMode(C.WAKE_MODE_LOCAL)
       .build()
+      .apply { setSeekParameters(SeekParameters.CLOSEST_SYNC) }
   }
   var playerView by remember { mutableStateOf<PlayerView?>(null) }
-  val playbackWakeLock = remember(context) {
-    context.applicationContext.createPlayerWakeLock()
-  }
+  // A8：保屏已交给 player.setWakeMode(C.WAKE_MODE_LOCAL)，手写 WakeLock 下线（字段保留为 null 兼容既有调用点）。
+  val playbackWakeLock: PowerManager.WakeLock? = null
 
   fun checkpointPlaybackSession(positionMs: Long) {
     val loadState = playerLoadStateHolder.viewState
@@ -1207,17 +1225,23 @@ fun PlayerScreen(
     !completionReported
   val shouldPollOnlineCountState = rememberUpdatedState(shouldPollOnlineCount)
   val displayRequestState = rememberUpdatedState(displayRequest)
+  val controlsVisiblePollState = rememberUpdatedState(controlsVisible)
 
   LaunchedEffect(player, playerState) {
     while (isActive) {
       val nowMs = SystemClock.elapsedRealtime()
+      val mostlyHidden = !controlsVisiblePollState.value
       val currentPositionMs = player.currentPosition.takeIf { it >= 0L } ?: 0L
       playbackPositionState.longValue = currentPositionMs
       playbackDurationState.longValue = player.duration.takeIf { it != C.TIME_UNSET }
         ?: playbackDurationState.longValue
       playbackBufferedPercentageState.longValue = player.bufferedPercentage.toLong()
-      currentCodecText = player.videoFormat?.codecs?.codecLabelFromCodecs()
-        ?: (playerState as? PlayerScreenState.Ready)?.info?.videoTracks?.firstOrNull()?.codecLabel().orEmpty()
+      // A3：片源真实高度解出来后只做记录（media3 不暴露 setLoadControl，无法热切换档位）。
+      // A8：控件隐藏时不再每轮重算编码文本（它只在信息层可见时有用）。
+      if (!mostlyHidden) {
+        currentCodecText = player.videoFormat?.codecs?.codecLabelFromCodecs()
+          ?: (playerState as? PlayerScreenState.Ready)?.info?.videoTracks?.firstOrNull()?.codecLabel().orEmpty()
+      }
       if (showClockState.value) {
         val nextClockMinuteKey = currentClockMinuteKey()
         if (clockMinuteKey != nextClockMinuteKey) {
@@ -1262,7 +1286,8 @@ fun PlayerScreen(
       if (playerState is PlayerScreenState.Ready) {
         handleAirJumpPosition(currentPositionMs)
       }
-      delay(BiliMotion.PlayerProgressUpdateMs)
+      // A8：控件隐藏时降频到 1000ms（进度条此刻不显示，没必要 500ms 刷）。
+      delay(if (mostlyHidden) HiddenProgressPollMs else BiliMotion.PlayerProgressUpdateMs)
     }
   }
 
@@ -1943,17 +1968,6 @@ private tailrec fun Context.findActivity(): Activity? {
   }
 }
 
-@Suppress("DEPRECATION")
-private fun Context.createPlayerWakeLock(): PowerManager.WakeLock? {
-  val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return null
-  return powerManager.newWakeLock(
-    PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
-    "BiliTVNative:PlayerScreen",
-  ).apply {
-    setReferenceCounted(false)
-  }
-}
-
 @Composable
 private fun PlayerTouchGestureLayer(
   enabled: Boolean,
@@ -2350,6 +2364,7 @@ private const val TouchDefaultBrightness = 0.5f
 private const val TouchMinimumBrightness = 0.02f
 private const val TouchEdgeBackCommitRatio = 0.625f
 private const val OnlineCountRefreshMs = 60_000L
+private const val HiddenProgressPollMs = 1_000L
 private const val ExitConfirmWindowMs = 3_000L
 private const val CompletedProgressSeconds = -1
 private const val CompletionActionDelayMs = 3_000L

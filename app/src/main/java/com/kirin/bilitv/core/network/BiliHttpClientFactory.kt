@@ -27,6 +27,8 @@ class BiliHttpClientFactory {
 
   fun createPlaybackClient(): OkHttpClient {
     return baseBuilder()
+      // A7：4K 高码率分片偶发慢于 15s，播放链路单独放宽 read 超时（createApiClient 不变）。
+      .readTimeout(PlaybackReadTimeoutSeconds, TimeUnit.SECONDS)
       .addInterceptor { chain ->
         val request = chain.request()
         val enriched = request.newBuilder()
@@ -48,5 +50,6 @@ class BiliHttpClientFactory {
 
   private companion object {
     const val NetworkTimeoutSeconds = 15L
+    const val PlaybackReadTimeoutSeconds = 30L
   }
 }

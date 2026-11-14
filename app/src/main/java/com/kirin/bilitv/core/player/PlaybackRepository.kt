@@ -14,7 +14,11 @@ import com.kirin.bilitv.core.network.requireBiliCodeOk
 import com.kirin.bilitv.core.network.rootObject
 import com.kirin.bilitv.core.network.string
 import com.kirin.bilitv.core.storage.SessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -29,6 +33,7 @@ class PlaybackRepository(
   private val codecCapabilityProbe: CodecCapabilityProbe,
   private val progressStore: PlaybackProgressStore,
 ) {
+  private val keyWarmUpScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val videoshotRepository = VideoshotRepository(
     apiClient = apiClient,
     sessionStore = sessionStore,
@@ -72,7 +77,11 @@ class PlaybackRepository(
       "fnval" to fnval.toString(),
       "fourk" to "1",
     )
-    val keys = wbiKeyRepository.ensureKeys(sessData)
+    // T-25 起 playurl 也不再为 nav 付串行 RTT：有新鲜缓存就签名，没有就发无签名请求，补 key 丢后台。
+    val keys = wbiKeyRepository.cachedFreshKeys()
+    if (keys == null) {
+      keyWarmUpScope.launch { runCatching { wbiKeyRepository.ensureKeys(sessData) } }
+    }
     val signedParams = if (keys != null) {
       wbiSigner.sign(params, keys.imgKey, keys.subKey)
     } else {
@@ -406,9 +415,10 @@ class PlaybackRepository(
       PlaybackCodecPreference.H264 -> if (isH264) 1 else 0
       PlaybackCodecPreference.H265 -> if (isH265) 1 else 0
       PlaybackCodecPreference.Av1 -> if (isAv1) 1 else 0
+      // Auto：H.265 优先（本机 2GB/32 位/弱 GPU，AV1 常落软解），AV1 退居次选，H.264 兜底。
       PlaybackCodecPreference.Auto -> when {
-        isAv1 -> 3
-        isH265 -> 2
+        isH265 -> 3
+        isAv1 -> 2
         isH264 -> 1
         else -> 0
       }

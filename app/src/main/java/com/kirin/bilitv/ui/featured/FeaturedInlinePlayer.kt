@@ -29,6 +29,7 @@ import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.player.PlaybackRepository
 import com.kirin.bilitv.core.player.PlaybackRequest
+import com.kirin.bilitv.core.player.createTvPlaybackLoadControl
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.ui.player.buildDashMediaItem
 import com.kirin.bilitv.ui.theme.BiliColors
@@ -77,7 +78,8 @@ internal fun FeaturedInlinePlayer(
   onCidResolved: (Long) -> Unit = {},
 ) {
   val context = LocalContext.current
-  val player = remember { ExoPlayer.Builder(context).build() }
+  // A6：与全屏用同一套 LoadControl（此前默认 15/50/2.5s，两边行为不一致）。
+  val player = remember { ExoPlayer.Builder(context).setLoadControl(createTvPlaybackLoadControl()).build() }
   var pendingManualNext by remember { mutableStateOf(false) }
   val latestAutoNext by rememberUpdatedState(onAutoNext)
   val latestCidResolved by rememberUpdatedState(onCidResolved)
@@ -87,6 +89,8 @@ internal fun FeaturedInlinePlayer(
     onDispose {
       handle.player = null
       handle.isPlayingState.value = false
+      // 先解绑 Surface，避免 SurfaceView 的 buffer 跟着 player.release() 一起漏（AGENTS.md:65-66，仍走 SurfaceView）。
+      runCatching { player.setVideoSurfaceView(null) }
       player.release()
     }
   }
