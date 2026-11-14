@@ -29,43 +29,55 @@ class AppContainer(context: Context) {
     explicitNulls = false
   }
 
+  // T-27：AppContainer 在主线程 onCreate 里构造，其余对象全部改成 lazy，
+  // 谁先用谁付构造成本（appSettingsStore 保持立即构造供 warmUp 用）。
   val appSettingsStore: AppSettingsStore = AppSettingsStore(appContext)
-  val appCacheManager: AppCacheManager = AppCacheManager(appContext)
-  val searchHistoryStore: SearchHistoryStore = SearchHistoryStore(appContext)
-  val sessionStore: SessionStore = SessionStore(appContext)
-  val wbiKeyStore: WbiKeyStore = WbiKeyStore(appContext)
-  val httpClientFactory: BiliHttpClientFactory = BiliHttpClientFactory()
-  val codecCapabilityProbe: CodecCapabilityProbe = CodecCapabilityProbe()
+  val appCacheManager: AppCacheManager by lazy { AppCacheManager(appContext) }
+  val searchHistoryStore: SearchHistoryStore by lazy { SearchHistoryStore(appContext) }
+  val sessionStore: SessionStore by lazy { SessionStore(appContext) }
+  val wbiKeyStore: WbiKeyStore by lazy { WbiKeyStore(appContext) }
+  val httpClientFactory: BiliHttpClientFactory by lazy { BiliHttpClientFactory() }
+  val codecCapabilityProbe: CodecCapabilityProbe by lazy { CodecCapabilityProbe() }
   // T-24 C3：播放用的 OkHttp 客户端改为首次播放时才建，冷启主线程不再为它付构造成本。
   val playbackHttpClient: OkHttpClient by lazy { httpClientFactory.createPlaybackClient() }
-  val apiClient: BiliApiClient = BiliApiClient(
-    client = httpClientFactory.createApiClient(),
-    json = json,
-  )
-  val wbiSigner: WbiSigner = WbiSigner()
-  val wbiKeyRepository: WbiKeyRepository = WbiKeyRepository(
-    apiClient = apiClient,
-    keyStore = wbiKeyStore,
-  )
-  val videoRepository: VideoRepository = VideoRepository(
-    apiClient = apiClient,
-    wbiKeyRepository = wbiKeyRepository,
-    wbiSigner = wbiSigner,
-    sessionStore = sessionStore,
-  )
-  val playbackRepository: PlaybackRepository = PlaybackRepository(
-    apiClient = apiClient,
-    wbiKeyRepository = wbiKeyRepository,
-    wbiSigner = wbiSigner,
-    sessionStore = sessionStore,
-    codecCapabilityProbe = codecCapabilityProbe,
-    progressStore = PlaybackProgressStore(appContext),
-  )
-  val danmakuSettingsStore: DanmakuSettingsStore = DanmakuSettingsStore(appContext)
-  val tvLoginSigner: TvLoginSigner = TvLoginSigner()
-  val authRepository: AuthRepository = AuthRepository(
-    apiClient = apiClient,
-    tvLoginSigner = tvLoginSigner,
-    sessionStore = sessionStore,
-  )
+  val apiClient: BiliApiClient by lazy {
+    BiliApiClient(
+      client = httpClientFactory.createApiClient(),
+      json = json,
+    )
+  }
+  val wbiSigner: WbiSigner by lazy { WbiSigner() }
+  val wbiKeyRepository: WbiKeyRepository by lazy {
+    WbiKeyRepository(
+      apiClient = apiClient,
+      keyStore = wbiKeyStore,
+    )
+  }
+  val videoRepository: VideoRepository by lazy {
+    VideoRepository(
+      apiClient = apiClient,
+      wbiKeyRepository = wbiKeyRepository,
+      wbiSigner = wbiSigner,
+      sessionStore = sessionStore,
+    )
+  }
+  val playbackRepository: PlaybackRepository by lazy {
+    PlaybackRepository(
+      apiClient = apiClient,
+      wbiKeyRepository = wbiKeyRepository,
+      wbiSigner = wbiSigner,
+      sessionStore = sessionStore,
+      codecCapabilityProbe = codecCapabilityProbe,
+      progressStore = PlaybackProgressStore(appContext),
+    )
+  }
+  val danmakuSettingsStore: DanmakuSettingsStore by lazy { DanmakuSettingsStore(appContext) }
+  val tvLoginSigner: TvLoginSigner by lazy { TvLoginSigner() }
+  val authRepository: AuthRepository by lazy {
+    AuthRepository(
+      apiClient = apiClient,
+      tvLoginSigner = tvLoginSigner,
+      sessionStore = sessionStore,
+    )
+  }
 }

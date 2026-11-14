@@ -14,6 +14,8 @@ import com.kirin.bilitv.ui.shell.BiliTvApp
 import com.kirin.bilitv.ui.theme.BiliTvTheme
 
 class MainActivity : ComponentActivity() {
+  private var immersiveAppliedKey: String? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     configureImmersiveWindow()
@@ -50,6 +52,11 @@ class MainActivity : ComponentActivity() {
 
   @Suppress("DEPRECATION")
   private fun configureImmersiveWindow() {
+    // T-27：上中下三处都调，原来 onCreate/onResume/onWindowFocus 各跑一遍 = 每轮多次 window Binder 写。
+    // 状态没变就直接返回（分辨率/系统栏可见性变了才重配）。
+    val key = "${window.decorView.width}x${window.decorView.height}"
+    if (immersiveAppliedKey == key) return
+    immersiveAppliedKey = key
     WindowCompat.setDecorFitsSystemWindows(window, false)
     window.statusBarColor = Color.TRANSPARENT
     window.navigationBarColor = Color.TRANSPARENT

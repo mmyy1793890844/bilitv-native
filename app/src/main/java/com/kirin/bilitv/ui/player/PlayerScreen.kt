@@ -1923,7 +1923,8 @@ private suspend fun View?.capturePlaybackSurfaceFrame(): ImageBitmap? {
   val surfaceView = (this as? PlayerView)?.videoSurfaceView as? SurfaceView ?: return null
   val width = surfaceView.width.takeIf { it > 0 } ?: return null
   val height = surfaceView.height.takeIf { it > 0 } ?: return null
-  val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+  // T-27：退出截帧只为转场过渡用，1920x1080 的 ARGB_8888≈8MB；RGB_565 直接砍半（4MB）。
+  val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
   val copyResult = suspendCancellableCoroutine { continuation ->
     PixelCopy.request(
       surfaceView,

@@ -9,8 +9,8 @@ import coil.size.Precision
 object BiliImageSizing {
   const val StandardVideoThumbnailWidthPx = 480
   const val StandardVideoThumbnailHeightPx = 270
-  const val FeaturedVideoThumbnailWidthPx = 1280
-  const val FeaturedVideoThumbnailHeightPx = 720
+  const val FeaturedVideoThumbnailWidthPx = 960
+  const val FeaturedVideoThumbnailHeightPx = 540
   const val StandardOwnerAvatarSizePx = 72
   const val AccountAvatarSizePx = 96
   const val AccountProfileAvatarSizePx = 192

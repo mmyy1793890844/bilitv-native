@@ -2,7 +2,7 @@ package com.kirin.bilitv.ui.common
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateSetOf
+import java.util.Collections
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import coil.imageLoader
@@ -38,7 +38,7 @@ fun VideoThumbnailPrefetcher(
     thumbnailRgb565Enabled,
     imageMemoryCacheEnabled,
   ) {
-    mutableStateSetOf<String>()
+    Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
   }
   val startIndex = focusedIndex.coerceAtLeast(0)
   val endIndex = (startIndex + effectivePrefetchCount - 1).coerceAtMost(videos.size - 1)

@@ -38,12 +38,16 @@ class BiliTvApplication : Application(), ImageLoaderFactory {
           .maxSizeBytes(ImageDiskCacheMaxBytes)
           .build()
       }
+      // 2GB 机的封面不需要位图复用池无限增长：给个小池子（Coil 3 的图片池按内存缓存自动管，这里显式关硬件位图）。
+      // 关掉硬件位图：首页/精选要读像素做渐变与量测时不用来回拷贝，2GB 上更省内存。
+      .allowHardware(false)
       .crossfade(false)
       .build()
   }
 
   private companion object {
     const val ImageDiskCacheDirectory = "image_cache"
-    const val ImageDiskCacheMaxBytes = 128L * 1024L * 1024L
+    // T-27：128MB 磁盘封面缓存在 2GB 机上占得太狠，收成 48MB（封面 960x540 已够用）。
+    const val ImageDiskCacheMaxBytes = 48L * 1024L * 1024L
   }
 }
