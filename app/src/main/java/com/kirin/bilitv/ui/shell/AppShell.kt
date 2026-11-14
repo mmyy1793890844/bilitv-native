@@ -206,7 +206,6 @@ fun BiliTvApp(
   val navigationViewModel: AppShellNavigationViewModel = viewModel()
   val navigationState by navigationViewModel.state.collectAsState()
   val selectedDestination = navigationState.selectedDestination
-  val visitedDestinations = navigationState.visitedDestinations
   val accountSelected = navigationState.accountSelected
   val coroutineScope = rememberCoroutineScope()
   val shellFocusState = remember { AppShellFocusState() }
@@ -621,10 +620,9 @@ fun BiliTvApp(
 	          onDestinationSelected = { destination ->
 	            selectDestination(destination)
 	          },
-	          shouldAutoConfirmDestination = { destination ->
+	          shouldAutoConfirmDestination = {
 	            shouldAutoConfirmDestinationOnFocus(
 	              autoConfirmOnFocus = autoConfirmOnFocus,
-	              destinationVisited = destination in visitedDestinations,
 	              startupFocusPending = startupShellFocusPending,
 	            )
 	          },

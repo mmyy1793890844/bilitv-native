@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal data class AppShellNavigationState(
   val selectedDestination: AppDestination = AppDestination.Recommend,
-  val visitedDestinations: Set<AppDestination> = setOf(AppDestination.Recommend),
   val accountSelected: Boolean = false,
 )
 
@@ -26,7 +25,6 @@ internal class AppShellNavigationViewModel : ViewModel() {
     val current = _state.value
     _state.value = current.copy(
       selectedDestination = destination,
-      visitedDestinations = current.visitedDestinations + destination,
       accountSelected = false,
     )
   }
@@ -46,10 +44,11 @@ internal class AppShellNavigationViewModel : ViewModel() {
   }
 }
 
+// 是否"焦点落到侧栏项即自动确认"只取决于用户设置项（T-20261114-18 根因1）：
+// 旧实现还看过"该项是否访问过"，导致首轮向下每项自动跳、回头向上必须按确认键，上下方向行为不对称。
 internal fun shouldAutoConfirmDestinationOnFocus(
   autoConfirmOnFocus: Boolean,
-  destinationVisited: Boolean,
   startupFocusPending: Boolean,
 ): Boolean {
-  return !startupFocusPending && (autoConfirmOnFocus || !destinationVisited)
+  return !startupFocusPending && autoConfirmOnFocus
 }

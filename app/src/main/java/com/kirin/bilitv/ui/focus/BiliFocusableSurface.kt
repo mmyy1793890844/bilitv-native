@@ -73,78 +73,20 @@ fun BiliFocusableSurface(
   val targetRestingBorderColor = restingBorderColor ?: homeColors.glassBorder
   val targetFocusedBackgroundColor = focusedBackgroundColor ?: homeColors.cardFocusedSurface
   val targetRestingBackgroundColor = restingBackgroundColor ?: homeColors.cardSurface
-  val scale = if (performancePolicy.motionEnabled) {
-    animateFloatAsState(
-      targetValue = if (visuallyFocused && scaleOnFocus) focusedScale else 1f,
-      animationSpec = if (visuallyFocused) {
-        spring(
-          dampingRatio = BiliMotion.FocusSpringDampingRatio,
-          stiffness = BiliMotion.FocusSpringStiffness,
-        )
-      } else {
-        tween(BiliMotion.FocusOutMs, easing = BiliMotion.FocusEasing)
-      },
-      label = "focusScale",
-    ).value
-  } else {
-    1f
-  }
-  val borderWidth = if (performancePolicy.motionEnabled) {
-    animateDpAsState(
-      targetValue = if (visuallyFocused) focusedBorderWidth else restingBorderWidth,
-      animationSpec = tween(BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
-      label = "focusBorderWidth",
-    ).value
-  } else {
-    if (visuallyFocused) focusedBorderWidth else restingBorderWidth
-  }
-  val shadowElevation = if (performancePolicy.motionEnabled) {
-    animateDpAsState(
-      targetValue = if (visuallyFocused && focusShadowEnabled) {
-        focusedShadowElevation
-      } else {
-        BiliFocus.RestingShadowElevation
-      },
-      animationSpec = tween(BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
-      label = "focusShadowElevation",
-    ).value
+  // 焦点视觉直接跟随状态本身，不做入场插值（T-20261114-18 根因2：焦点框/缩放不再落后于滚动）。
+  val scale = if (visuallyFocused && scaleOnFocus) focusedScale else 1f
+  val borderWidth = if (visuallyFocused) focusedBorderWidth else restingBorderWidth
+  val shadowElevation = if (visuallyFocused && focusShadowEnabled) {
+    focusedShadowElevation
   } else {
     BiliFocus.RestingShadowElevation
   }
-  val lift = if (performancePolicy.motionEnabled) {
-    animateDpAsState(
-      targetValue = if (visuallyFocused && scaleOnFocus) {
-        focusedLift
-      } else {
-        BiliFocus.RestingLift
-      },
-      animationSpec = tween(BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
-      label = "focusLift",
-    ).value
+  val lift = if (visuallyFocused && scaleOnFocus) focusedLift else BiliFocus.RestingLift
+  val borderColor = if (visuallyFocused) targetFocusedBorderColor else targetRestingBorderColor
+  val backgroundColor = if (visuallyFocused) {
+    targetFocusedBackgroundColor
   } else {
-    BiliFocus.RestingLift
-  }
-  val borderColor = if (performancePolicy.motionEnabled) {
-    animateColorAsState(
-      targetValue = if (visuallyFocused) targetFocusedBorderColor else targetRestingBorderColor,
-      animationSpec = tween(BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
-      label = "focusBorder",
-    ).value
-  } else {
-    if (visuallyFocused) targetFocusedBorderColor else targetRestingBorderColor
-  }
-  val backgroundColor = if (performancePolicy.motionEnabled) {
-    animateColorAsState(
-      targetValue = if (visuallyFocused) targetFocusedBackgroundColor else targetRestingBackgroundColor,
-      animationSpec = tween(BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
-      label = "focusBackground",
-    ).value
-  } else {
-    if (visuallyFocused) {
-      targetFocusedBackgroundColor
-    } else {
-      targetRestingBackgroundColor
-    }
+    targetRestingBackgroundColor
   }
   val interactionSource = remember { MutableInteractionSource() }
   val shadowColor = focusedShadowColor ?: homeColors.accent.copy(alpha = BiliFocus.ShadowAlpha)
