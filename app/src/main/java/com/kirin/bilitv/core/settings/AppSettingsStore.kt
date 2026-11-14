@@ -32,6 +32,15 @@ class AppSettingsStore(private val context: Context) {
     cachedSnapshot.set(settings.first())
   }
 
+  /**
+   * T-28 Z0：首帧必须拿到持久化值，否则先画默认 Pink/Balanced、读回后再变 smooth/深色=肉眼可见跳变。
+   * Application 的 warmUp 是异步的，常与 Activity 首帧赛跑；这里主线程补一次同步读兜底。
+   * 只有快照还没好时才真读盘（DataStore 读一个文件，几十毫秒级），之后恒走内存。
+   */
+  fun snapshotBlocking(): AppSettings =
+    cachedSnapshot.get()
+      ?: kotlinx.coroutines.runBlocking { settings.first() }.also { cachedSnapshot.set(it) }
+
   val settings: Flow<AppSettings> = context.biliDataStore.data.map { preferences ->
     val enabledSections = preferences[Keys.EnabledHomeSections]
       ?.mapNotNull(HomeSection::fromKey)

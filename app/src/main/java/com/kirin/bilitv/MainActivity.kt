@@ -20,6 +20,8 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     configureImmersiveWindow()
     val appContainer = (application as BiliTvApplication).appContainer
+    // T-28 Z0：首帧前把持久化设置塞进内存快照，主题色/效果档位一次到位，不再读回后跳变。
+    appContainer.appSettingsStore.snapshotBlocking()
     setContent {
       BiliTvTheme {
         BiliTvApp(

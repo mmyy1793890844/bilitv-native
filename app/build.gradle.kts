@@ -4,7 +4,9 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
-val releaseAbis = setOf("armeabi-v7a", "arm64-v8a")
+// T-28 A1：本机纯 armeabi-v7a（32 位）。原来双 ABI 打进同一个包，多塞一份 arm64 so，包体约翻一倍。
+// 这里默认只打 armeabi-v7a；需要 64 位产物时用 -PtargetAbi=arm64-v8a 单独构建。
+val releaseAbis = setOf("armeabi-v7a")
 val emulatorValidationAbis = setOf("x86", "x86_64")
 val targetAbi = providers.gradleProperty("targetAbi").orNull?.trim()?.takeIf { it.isNotEmpty() }
 // x86/x86_64 is opt-in for emulator validation only; default app builds stay on release ARM ABIs.
@@ -26,8 +28,8 @@ android {
     applicationId = "com.kirin.bilitv"
     minSdk = 23
     targetSdk = 36
-    versionCode = 114
-    versionName = "1.0.14"
+    versionCode = 115
+    versionName = "1.0.15"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     ndk {

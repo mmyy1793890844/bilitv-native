@@ -1,9 +1,12 @@
 package com.kirin.bilitv.core.settings
 
 import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 设备能力探测：集中决定“这台机器该落到哪档视觉性能策略”。
@@ -37,7 +40,11 @@ object DeviceCapabilityProfile {
     val isTv: Boolean,
   )
 
+  // T-28 Z1：快照含 getMemoryInfo + SUPPORTED_ABIS 遍历，被多处调用；进程内缓存一份，避免重复采集。
+  private val cachedSnapshot = AtomicReference<Snapshot?>(null)
+
   fun snapshot(context: Context): Snapshot {
+    cachedSnapshot.get()?.let { return it }
     val activityManager = context.getSystemService(ActivityManager::class.java)
     val memoryInfo = ActivityManager.MemoryInfo()
     activityManager?.getMemoryInfo(memoryInfo)
@@ -47,9 +54,17 @@ object DeviceCapabilityProfile {
       is32BitOnly = Build.SUPPORTED_ABIS.none { abi ->
         abi.contains("64", ignoreCase = true)
       },
-      isTv = tvCharacteristics().contains("tv"),
-    )
+      // T-28 Z1：System.getProperty("ro.build.characteristics") 取的是 JVM 属性，Android 系统属性读不到，
+      // 原来 isTv 恒 false、电视分支永不命中。改走 UiModeManager 权威判定，旧值只作兜底。
+      isTv = isTelevisionMode(context) || tvCharacteristics().contains("tv"),
+    ).also { cachedSnapshot.set(it) }
   }
+
+  private fun isTelevisionMode(context: Context): Boolean =
+    runCatching {
+      context.getSystemService(UiModeManager::class.java)?.currentModeType ==
+        Configuration.UI_MODE_TYPE_TELEVISION
+    }.getOrDefault(false)
 
   /** 低端设备：默认落「流畅档」。 */
   fun isLowSpecDevice(context: Context): Boolean {

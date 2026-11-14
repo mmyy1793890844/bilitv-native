@@ -230,4 +230,4 @@ private val DanmakuMode.layerType: Int
   }
 
 private const val StandardMaxDanmakuEntries = 5000
-private const val LowSpecMaxDanmakuEntries = 2500
+private const val LowSpecMaxDanmakuEntries = 1200
