@@ -282,6 +282,20 @@ class PlaybackRepository(
       "playurl qn requested=$requestedQualityId returned=${selectedQuality.id} tracks=" +
         selectedQualityTracks.joinToString { track -> "${track.id}:${track.width}x${track.height}:${track.codecLabel()}" },
     )
+    Log.i(
+      PlaybackLogTag,
+      "playurl formats accept_quality=" +
+        ((data["accept_quality"] as? JsonArray)?.joinToString(",") { element -> element.toString() } ?: "none") +
+        " support_formats=" +
+        ((data["support_formats"] as? JsonArray)?.joinToString(",") { element ->
+          val format = element.asObjectOrNull()
+          if (format == null) {
+            "?"
+          } else {
+            "${format.int("quality")}:${format.string("new_description").ifBlank { format.string("display_desc") }}"
+          }
+        } ?: "none"),
+    )
 
     return PlaybackInfo(
       bvid = request.bvid,

@@ -82,6 +82,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -1078,6 +1079,16 @@ fun PlayerScreen(
   DisposableEffect(player) {
     val listener = object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) {
+        val sourceCause = generateSequence(error.cause) { cause -> cause.cause }
+          .filterIsInstance<HttpDataSource.HttpDataSourceException>()
+          .firstOrNull()
+        val failedUri = sourceCause?.dataSpec?.uri
+        val httpCode = (sourceCause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        Log.e(
+          "BiliTVNative:Playback",
+          "playback failed type=${error.errorCodeName}/${error.errorCode} cause=${error.cause?.javaClass?.name} host=${failedUri?.host} path=${failedUri?.path} http=$httpCode",
+          error,
+        )
         playerLoadStateHolder.fail(error.message.orEmpty())
       }
 
