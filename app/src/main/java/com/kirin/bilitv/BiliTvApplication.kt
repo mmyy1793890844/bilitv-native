@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.kirin.bilitv.core.app.AppContainer
+import com.kirin.bilitv.core.settings.DeviceCapabilityProfile
 
 class BiliTvApplication : Application(), ImageLoaderFactory {
   lateinit var appContainer: AppContainer
@@ -20,7 +21,7 @@ class BiliTvApplication : Application(), ImageLoaderFactory {
     return ImageLoader.Builder(this)
       .memoryCache {
         MemoryCache.Builder(this)
-          .maxSizePercent(ImageMemoryCachePercent)
+          .maxSizePercent(DeviceCapabilityProfile.imageMemoryCachePercent(this))
           .build()
       }
       .diskCache {
@@ -34,7 +35,6 @@ class BiliTvApplication : Application(), ImageLoaderFactory {
   }
 
   private companion object {
-    const val ImageMemoryCachePercent = 0.20
     const val ImageDiskCacheDirectory = "image_cache"
     const val ImageDiskCacheMaxBytes = 128L * 1024L * 1024L
   }

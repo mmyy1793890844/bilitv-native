@@ -67,6 +67,7 @@ import com.kirin.bilitv.core.model.shouldAdvanceToNextHistoryEpisode
 import com.kirin.bilitv.core.settings.AppPerformancePolicy
 import com.kirin.bilitv.core.settings.AppSettings
 import com.kirin.bilitv.core.settings.AppSettingsStore
+import com.kirin.bilitv.core.settings.DeviceCapabilityProfile
 import com.kirin.bilitv.core.settings.supportsLiquidGlassCards
 import com.kirin.bilitv.core.storage.SearchHistoryStore
 import com.kirin.bilitv.core.storage.SessionStore
@@ -121,27 +122,8 @@ import okhttp3.OkHttpClient
 private const val PlaybackFocusRestoreRetryCount = 8
 private const val ExitConfirmWindowMs = 3_000L
 
-private fun isConstrainedTvUiDevice(): Boolean {
-  val buildValues = listOf(
-    Build.HARDWARE,
-    Build.BOARD,
-    Build.DEVICE,
-    Build.PRODUCT,
-    Build.MODEL,
-    Build.MANUFACTURER,
-    buildStringField("SOC_MODEL"),
-    buildStringField("SOC_MANUFACTURER"),
-  )
-  val normalizedValues = buildValues.map { value -> value.orEmpty().lowercase(Locale.ROOT) }
-  return normalizedValues.any { value -> value.contains("mt9655") } ||
-    (normalizedValues.any { value -> value.contains("xiaomi") } &&
-      normalizedValues.any { value -> value.contains("mitv-mffu1") })
-}
-
-private fun buildStringField(name: String): String {
-  return runCatching {
-    Build::class.java.getField(name).get(null) as? String
-  }.getOrDefault("").orEmpty()
+private fun isConstrainedTvUiDevice(context: android.content.Context): Boolean {
+  return DeviceCapabilityProfile.isConstrainedTvUi(context)
 }
 
 @Composable
@@ -173,7 +155,7 @@ fun BiliTvApp(
   val autoConfirmOnFocus = settings.autoConfirmOnFocus && tvInteractionEnabled
   val autoRefreshOnSwitch = autoConfirmOnFocus && settings.autoRefreshOnSwitch
   val liquidGlassCardsSupported = remember { supportsLiquidGlassCards() }
-  val constrainedTvUiDevice = remember { isConstrainedTvUiDevice() }
+  val constrainedTvUiDevice = remember { isConstrainedTvUiDevice(context) }
   val performancePolicy = remember(settings.visualPerformanceMode, settings.liquidGlassCardsEnabled, constrainedTvUiDevice) {
     AppPerformancePolicy.fromSettings(
       settings = settings,
@@ -187,11 +169,8 @@ fun BiliTvApp(
   val activeLiquidGlassBackdrop = liquidGlassBackdrop.takeIf {
     performancePolicy.liquidGlassCardsEnabled && liquidGlassCardsSupported
   }
-  val effectivePlaybackCodecPreference = if (settings.lowSpecMode) {
-    PlaybackCodecPreference.H264
-  } else {
-    settings.playbackCodecPreference
-  }
+  // 视觉档位只影响 UI 特效，不联动解码器选择：低端档仍按用户/自动策略取流，避免误降 4K 编码能力。
+  val effectivePlaybackCodecPreference = settings.playbackCodecPreference
   val recommendViewModel: RecommendViewModel = viewModel(
     factory = remember(videoRepository) {
       RecommendViewModel.factory(videoRepository)

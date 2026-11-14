@@ -208,14 +208,5 @@ fun supportsLiquidGlassCards(): Boolean {
 }
 
 private fun Context.defaultVisualPerformanceMode(): AppVisualPerformanceMode {
-  val activityManager = getSystemService(ActivityManager::class.java) ?: return AppVisualPerformanceMode.Balanced
-  val memoryInfo = ActivityManager.MemoryInfo()
-  activityManager.getMemoryInfo(memoryInfo)
-  return if (memoryInfo.totalMem > 0L && memoryInfo.totalMem < SmoothDefaultMemoryThresholdBytes) {
-    AppVisualPerformanceMode.Smooth
-  } else {
-    AppVisualPerformanceMode.Balanced
-  }
+  return DeviceCapabilityProfile.defaultVisualPerformanceMode(this)
 }
-
-private const val SmoothDefaultMemoryThresholdBytes = 1024L * 1024L * 1024L
