@@ -128,7 +128,7 @@ private const val ExitConfirmWindowMs = 3_000L
 
 // F5：精选页侧栏自动收起。日志只在测量包打开（最终包 false），不产生常驻开销。
 private const val DiagSidebarLogTag = "FeaturedSidebarDiag"
-private const val DiagSidebarLogs = true
+private const val DiagSidebarLogs = false
 
 private fun isConstrainedTvUiDevice(context: android.content.Context): Boolean {
   return DeviceCapabilityProfile.isConstrainedTvUi(context)
