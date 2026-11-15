@@ -76,6 +76,7 @@ internal fun FeaturedInlinePlayer(
   onAutoNext: () -> Unit,
   onStateText: (String) -> Unit = {},
   onCidResolved: (Long) -> Unit = {},
+  onVideoStarted: () -> Unit = {},
 ) {
   val context = LocalContext.current
   // A6：与全屏用同一套 LoadControl（此前默认 15/50/2.5s，两边行为不一致）。
@@ -83,6 +84,8 @@ internal fun FeaturedInlinePlayer(
   var pendingManualNext by remember { mutableStateOf(false) }
   val latestAutoNext by rememberUpdatedState(onAutoNext)
   val latestCidResolved by rememberUpdatedState(onCidResolved)
+  // 首帧回调：首进 / Loop 重播 / 自动切条 / 从设置返回同 bvid 都靠它触发信息层，不依赖 bvid 变化。
+  val latestVideoStarted by rememberUpdatedState(onVideoStarted)
 
   DisposableEffect(player, handle) {
     handle.player = player
@@ -110,6 +113,10 @@ internal fun FeaturedInlinePlayer(
 
   DisposableEffect(player, completionBehavior) {
     val listener = object : Player.Listener {
+      override fun onRenderedFirstFrame() {
+        latestVideoStarted()
+      }
+
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState != Player.STATE_ENDED) {
           return
@@ -139,8 +146,11 @@ internal fun FeaturedInlinePlayer(
   LaunchedEffect(video.bvid, codecPreference, qualityPreference) {
     pendingManualNext = false
     handle.resolvedCidState.value = 0L
-    player.stop()
-    player.clearMediaItems()
+    // 换片不清空播放器、不 stop()：旧片暂停后 last frame 留在 SurfaceView 上，
+    // 等新源 onRenderedFirstFrame 才换画面，避免 stop()+clearMediaItems() 把 surface 清成黑帧（切条黑闪）。
+    if (player.isPlaying) {
+      player.pause()
+    }
     onStateText("")
     // 推荐流（fresh_idx）不保证带 cid；缺 cid 时先按 bvid 解析，否则 playurl 会报 -400 请求错误。
     val inlineCid = video.cid.takeIf { cid -> cid > 0L } ?: playbackRepository.resolveCid(video.bvid)
@@ -175,7 +185,7 @@ internal fun FeaturedInlinePlayer(
     onStateText(info.selectedQuality.description)
   }
 
-  Box(modifier = Modifier.fillMaxSize().background(BiliColors.Surface)) {
+  Box(modifier = Modifier.fillMaxSize().background(BiliColors.VideoBlack)) {
     AndroidView(
       factory = { viewContext ->
         if (DiagUseTextureView) {

@@ -1,7 +1,10 @@
 package com.kirin.bilitv.ui.featured
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -14,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -29,15 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -65,7 +62,6 @@ import com.kirin.bilitv.ui.player.TvProgressBar
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
 import com.kirin.bilitv.ui.theme.BiliMotion
-import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
@@ -269,7 +265,8 @@ private fun FeaturedInlineFeed(
       activeIndex = target
       focusState.focusedVideoIndex = target
       focusState.focusedVideoKey = videos[target].bvid
-      hideControls()
+      // 切条解除菜单钉住；信息层交给新片首帧回调重新亮起（不在这里隐藏，避免旧片信息残留两套时序）。
+      menuOpen = false
     }
     if (delta > 0 && target >= videos.lastIndex - FeaturedLoadMoreFocusThreshold && !endReached) {
       onLoadMore()
@@ -336,10 +333,8 @@ private fun FeaturedInlineFeed(
             true
           }
           Key.DirectionUp -> {
-            if (previewPositionMs != null) {
-              // 拖进度期间屏蔽上下切视频
-              true
-            } else if (controlsLayerActive) {
+            // 只有菜单钉住或拖进度时才把上下让给控件层；自动亮起的信息层下上下仍切条（主人原话「上一个下一个」）。
+            if (previewPositionMs != null || menuOpen) {
               showControls()
               true
             } else {
@@ -348,9 +343,7 @@ private fun FeaturedInlineFeed(
             }
           }
           Key.DirectionDown -> {
-            if (previewPositionMs != null) {
-              true
-            } else if (controlsLayerActive) {
+            if (previewPositionMs != null || menuOpen) {
               showControls()
               true
             } else {
@@ -380,7 +373,8 @@ private fun FeaturedInlineFeed(
               updatePreviewSeek(FeaturedSeekStepMs)
               true
             } else {
-              false
+              // 消费按键，避免焦点从内容区冒泡丢失。
+              true
             }
           }
           Key.DirectionCenter,
@@ -417,11 +411,8 @@ private fun FeaturedInlineFeed(
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(
-          Brush.verticalGradient(
-            colors = listOf(BiliColors.Background, BiliColors.Surface),
-          ),
-        )
+        // 幕布：纯黑单一色。渐变在非 16:9 片源上下露出来就是主人说的「灰边」，且任何叠色都会与纯黑画面框产生色差。
+        .background(BiliColors.VideoBlack)
         .padding(start = BiliSizing.ContentPadding, end = BiliSizing.ContentPadding),
     ) {
       // 画面框：按片源真实像素宽高比自适应、居中，SurfaceView 本体不做任何变换（AGENTS.md）。
@@ -431,32 +422,31 @@ private fun FeaturedInlineFeed(
           .fillMaxSize()
           .then(if (videoAspect > 0f) Modifier.aspectRatio(videoAspect) else Modifier),
       ) {
-      FeaturedInlinePlayer(
-        video = currentVideo,
-        playbackRepository = playbackRepository,
-        playbackHttpClient = playbackHttpClient,
-        codecPreference = codecPreference,
-        qualityPreference = qualityPreference,
-        completionBehavior = completionBehavior,
-        manualNextToken = manualNextToken,
-        handle = playerHandle,
-        onAutoNext = { moveBy(1) },
-        onStateText = { text -> stateText = text },
-      )
+        FeaturedInlinePlayer(
+          video = currentVideo,
+          playbackRepository = playbackRepository,
+          playbackHttpClient = playbackHttpClient,
+          codecPreference = codecPreference,
+          qualityPreference = qualityPreference,
+          completionBehavior = completionBehavior,
+          manualNextToken = manualNextToken,
+          handle = playerHandle,
+          onAutoNext = { moveBy(1) },
+          onStateText = { text -> stateText = text },
+          // 首帧即亮出标题信息层，之后交给 4s 自动隐藏；菜单键可钉住重看。
+          onVideoStarted = { showControls() },
+        )
 
-      // 弹幕：与全屏同一个 PlayerDanmakuLayer，开关沿用现有设置。
-      PlayerDanmakuLayer(
-        entries = danmakuEntries,
-        settings = danmakuSettings,
-        positionState = playerHandle.positionState,
-        syncToken = danmakuSyncToken,
-        isPlaying = playerHandle.isPlayingState.value,
-        playbackSpeed = 1f,
-        lowSpecMode = performancePolicy.lowSpecMode,
-      )
-
-        // 圆角装饰层：SurfaceView 是独立 surface，外层 clip 裁不到；用同底色角块把四角压圆。
-        VideoFrameCorners(modifier = Modifier.matchParentSize())
+        // 弹幕：与全屏同一个 PlayerDanmakuLayer，开关沿用现有设置。
+        PlayerDanmakuLayer(
+          entries = danmakuEntries,
+          settings = danmakuSettings,
+          positionState = playerHandle.positionState,
+          syncToken = danmakuSyncToken,
+          isPlaying = playerHandle.isPlayingState.value,
+          playbackSpeed = 1f,
+          lowSpecMode = performancePolicy.lowSpecMode,
+        )
       }
 
       // 控件层：隐藏时只剩极简 mini 进度条（与全屏一致）。
@@ -471,123 +461,108 @@ private fun FeaturedInlineFeed(
         )
       }
 
-      if (controlsVisible) {
-        // 顶部信息层：标题 / UP主 / 播放量 / 清晰度+编码 / 播放状态 / 弹幕状态
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .align(Alignment.TopStart)
-            .background(
-              Brush.verticalGradient(
-                colors = listOf(
-                  BiliColors.OverlayScrim,
-                  BiliColors.OverlayTransparent,
+      // 信息层：只有一套渲染分支，自动亮起 / 菜单钉住 / 切条 / 播完共用；
+      // 淡入淡出走 AnimatedVisibility（动画结束直接不组合内容，不用 graphicsLayer alpha 离屏层）。
+      AnimatedVisibility(
+        visible = controlsVisible,
+        enter = fadeIn(animationSpec = tween(durationMillis = BiliMotion.OverlayMs)),
+        exit = fadeOut(animationSpec = tween(durationMillis = BiliMotion.OverlayMs)),
+      ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+          // 顶部信息层：标题 + UP主/时长/播放量，两行封顶（第三行状态行已删，3 米外读不出）。
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .align(Alignment.TopStart)
+              .background(
+                // 顶部 scrim：前 72% 保持 OverlayStrong 不衰减，保证标题压得住视频大字号字幕与弹幕。
+                Brush.verticalGradient(
+                  colorStops = arrayOf(
+                    0.0f to BiliColors.OverlayStrong,
+                    0.72f to BiliColors.OverlayStrong,
+                    1.0f to BiliColors.OverlayTransparent,
+                  ),
                 ),
-              ),
-            )
-            .padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Lg),
-        ) {
-          Text(
-            text = convertChineseText(currentVideo.title),
-            color = LocalHomeColors.current.textPrimary,
-            fontSize = BiliTypography.PlayerTitle,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Spacer(modifier = Modifier.height(BiliSpacing.Xs))
-          Text(
-            text = listOf(
-              convertChineseText(currentVideo.ownerName),
-              currentVideo.durationText(),
-              stringResource(R.string.featured_info_views, currentVideo.view),
-            ).filter { text -> text.isNotBlank() }.joinToString(separator = MetaSeparator),
-            color = LocalHomeColors.current.textSecondary,
-            fontSize = BiliTypography.PlayerMeta,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Spacer(modifier = Modifier.height(BiliSpacing.Xs))
-          Text(
-            text = listOf(
-              stateText.takeIf { text -> text.isNotBlank() } ?: stringResource(R.string.featured_info_quality_unknown),
-              if (playerHandle.isPlayingState.value) {
-                stringResource(R.string.featured_info_playing)
-              } else {
-                stringResource(R.string.featured_info_paused)
-              },
-              if (danmakuSettings.enabled) {
-                stringResource(R.string.featured_info_danmaku_on)
-              } else {
-                stringResource(R.string.featured_info_danmaku_off)
-              },
-            ).joinToString(separator = MetaSeparator),
-            color = LocalHomeColors.current.textSecondary,
-            fontSize = BiliTypography.PlayerStatus,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        // 底部操作层：进度条 + 时间 / 提示
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .align(Alignment.BottomStart)
-            .background(
-              Brush.verticalGradient(
-                colors = listOf(
-                  BiliColors.OverlayTransparent,
-                  BiliColors.OverlayScrim,
-                ),
-              ),
-            )
-            .padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Lg),
-        ) {
-          Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Text(
-                text = formatFeaturedTime(previewPositionMs ?: playerHandle.positionState.value),
-                color = LocalHomeColors.current.textPrimary,
-                fontSize = BiliTypography.Body,
-                fontWeight = FontWeight.Bold,
               )
-              Spacer(modifier = Modifier.width(BiliSpacing.Sm))
-              TvProgressBar(
-                positionState = playerHandle.positionState,
-                durationState = playerHandle.durationState,
-                bufferedPercentageState = playerHandle.bufferedState,
-                airJumpSegments = airJumpSegments,
-                isFocused = previewPositionMs != null,
-                previewPositionMs = previewPositionMs,
-                modifier = Modifier.weight(1f),
-              )
-              Spacer(modifier = Modifier.width(BiliSpacing.Sm))
-              Text(
-                text = formatFeaturedTime(playerHandle.durationState.value),
-                color = LocalHomeColors.current.textSecondary,
-                fontSize = BiliTypography.Body,
-              )
-            }
-            Spacer(modifier = Modifier.height(BiliSpacing.Xs))
+              .padding(horizontal = BiliSizing.ContentPadding, vertical = BiliSpacing.Xxl),
+          ) {
             Text(
-              text = buildHintText(
-                completionBehavior = completionBehavior,
-                index = currentIndex,
-                total = videos.size,
-                stateText = stateText,
-              ),
-              color = LocalHomeColors.current.textSecondary,
-              fontSize = BiliTypography.Body,
+              text = convertChineseText(currentVideo.title),
+              color = LocalHomeColors.current.textPrimary,
+              fontSize = BiliTypography.ScreenTitle,
+              fontWeight = FontWeight.Bold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
-              modifier = Modifier
-                .background(
-                  color = BiliColors.Surface.copy(alpha = HintBackgroundAlpha),
-                  shape = RoundedCornerShape(BiliRadius.Pill),
-                )
-                .padding(horizontal = BiliSpacing.Md, vertical = BiliSpacing.Xs),
             )
+            Spacer(modifier = Modifier.height(BiliSpacing.Sm))
+            Text(
+              text = listOf(
+                convertChineseText(currentVideo.ownerName),
+                currentVideo.durationText(),
+                stringResource(R.string.featured_info_views, currentVideo.view),
+              ).filter { text -> text.isNotBlank() }.joinToString(separator = MetaSeparator),
+              color = LocalHomeColors.current.textSecondary,
+              fontSize = BiliTypography.PlayerMeta,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          // 底部操作层：进度条 + 时间 / 提示
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .align(Alignment.BottomStart)
+              .background(
+                Brush.verticalGradient(
+                  colorStops = arrayOf(
+                    0.0f to BiliColors.OverlayTransparent,
+                    0.28f to BiliColors.OverlayStrong,
+                    1.0f to BiliColors.OverlayStrong,
+                  ),
+                ),
+              )
+              .padding(horizontal = BiliSizing.ContentPadding, vertical = BiliSpacing.Xxl),
+          ) {
+            Column {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                  text = formatFeaturedTime(previewPositionMs ?: playerHandle.positionState.value),
+                  color = LocalHomeColors.current.textPrimary,
+                  fontSize = BiliTypography.Body,
+                  fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.width(BiliSpacing.Sm))
+                TvProgressBar(
+                  positionState = playerHandle.positionState,
+                  durationState = playerHandle.durationState,
+                  bufferedPercentageState = playerHandle.bufferedState,
+                  airJumpSegments = airJumpSegments,
+                  isFocused = previewPositionMs != null,
+                  previewPositionMs = previewPositionMs,
+                  modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(BiliSpacing.Sm))
+                Text(
+                  text = formatFeaturedTime(playerHandle.durationState.value),
+                  color = LocalHomeColors.current.textSecondary,
+                  fontSize = BiliTypography.Body,
+                )
+              }
+              Spacer(modifier = Modifier.height(BiliSpacing.Xs))
+              Text(
+                text = buildHintText(
+                  completionBehavior = completionBehavior,
+                  index = currentIndex,
+                  total = videos.size,
+                  stateText = stateText,
+                ),
+                color = LocalHomeColors.current.textSecondary,
+                fontSize = BiliTypography.Body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }
@@ -613,33 +588,6 @@ private fun buildHintText(
   } + stateText.takeIf { text -> text.isNotBlank() }?.let { text -> "  ·  $text" }.orEmpty()
 }
 
-@Composable
-private fun VideoFrameCorners(modifier: Modifier = Modifier) {
-  val radiusPx = with(LocalDensity.current) { BiliRadius.Panel.toPx() }
-  Canvas(modifier = modifier) {
-    val r = radiusPx.coerceAtMost(minOf(size.width, size.height) / 2f)
-    if (r <= 0f) {
-      return@Canvas
-    }
-    val corners = listOf(
-      Offset(0f, 0f) to Rect(0f, 0f, r, r),
-      Offset(size.width - r, 0f) to Rect(size.width - r, 0f, size.width, r),
-      Offset(0f, size.height - r) to Rect(0f, size.height - r, r, size.height),
-      Offset(size.width - r, size.height - r) to Rect(size.width - r, size.height - r, size.width, size.height),
-    )
-    corners.forEach { (origin, square) ->
-      val squarePath = Path().apply { addRect(square) }
-      val arcPath = Path().apply {
-        val cx = if (origin.x > 0f) square.left else square.left + r
-        val cy = if (origin.y > 0f) square.top else square.top + r
-        addOval(Rect(cx - r, cy - r, cx + r, cy + r))
-      }
-      val mask = Path().apply { op(squarePath, arcPath, PathOperation.Difference) }
-      drawPath(mask, color = BiliColors.Background)
-    }
-  }
-}
-
 /** 位置/时长显示：mm:ss / h:mm:ss，与全屏播放器同一格式。 */
 private fun formatFeaturedTime(positionMs: Long): String {
   val totalSeconds = (positionMs.coerceAtLeast(0L) / 1000L)
@@ -656,4 +604,3 @@ private fun formatFeaturedTime(positionMs: Long): String {
 private const val FeaturedLoadMoreFocusThreshold = 2
 private const val FeaturedSeekStepMs = 10_000L
 private const val MetaSeparator = "  ·  "
-private const val HintBackgroundAlpha = 0.55f
