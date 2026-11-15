@@ -35,6 +35,14 @@ object BiliColors {
    * 既能看出「画面长到边」，又不会抢正片注意力（也避免再被当成一圈黑幕布）。
    */
   const val VideoBackdropAlpha = 0.5f
+
+  /**
+   * 背景延展层的静态放大倍数：B 站部分封面自带左右/上下暗边（竖屏片源尤其明显），
+   * 按 50% 叠上来会变成一条近纯黑竖带，看着像「细黑边又回来了」。
+   * 这里把封面按中心静态放大 1.14（一次绘制、不随帧变化、不做离屏合成），
+   * 让封面自身的暗边被裁到屏幕外，延展区只留画面内容。
+   */
+  const val VideoBackdropCoverScale = 1.14f
 }
 
 object BiliHomeThemeColors {

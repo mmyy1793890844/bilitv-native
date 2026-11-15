@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -644,7 +645,14 @@ private fun FeaturedVideoBackdrop(pic: String, modifier: Modifier = Modifier) {
         contentDescription = null,
         contentScale = ContentScale.Crop,
         alpha = BiliColors.VideoBackdropAlpha,
-        modifier = Modifier.fillMaxSize(),
+        // 封面自带的暗边（竖屏片源的左右留黑最明显）会被 50% alpha 变成近纯黑竖带，
+        // 这里静态放大一点把暗边裁出屏幕，避免「细黑边又回来」。
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer {
+            scaleX = BiliColors.VideoBackdropCoverScale
+            scaleY = BiliColors.VideoBackdropCoverScale
+          },
       )
     }
   }
