@@ -38,5 +38,12 @@ object BiliApiEndpoints {
   const val LiveRoomPlayInfo = "$LiveBase/xlive/web-room/v2/index/getRoomPlayInfo"
   const val LiveAnchorInfo = "$LiveBase/live_user/v1/UserInfo/get_anchor_in_room"
 
+  // F7 S3 直播列表三级降级链（端点经探活定稿，见 evidence/f7_s3_probe_01_endpoints.txt）
+  const val LiveNav = "$ApiBase/x/web-interface/nav"
+  const val LiveFollowing = "$LiveBase/xlive/web-ucenter/user/following"
+  const val LiveWLiveUsers = "https://api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/w_live_users"
+  const val LiveMoreRecList = "$LiveBase/xlive/web-interface/v1/webMain/getMoreRecList"
+  const val LiveUserRecommend = "$LiveBase/room/v1/room/get_user_recommend"
+
   fun legacyDanmaku(cid: Long): String = "$CommentBase/$cid.xml"
 }

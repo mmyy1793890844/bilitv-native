@@ -3,6 +3,7 @@ package com.kirin.bilitv.core.live
 import android.util.Log
 import com.kirin.bilitv.core.network.BiliApiClient
 import com.kirin.bilitv.core.network.BiliApiEndpoints
+import com.kirin.bilitv.core.network.boolean
 import com.kirin.bilitv.core.network.int
 import com.kirin.bilitv.core.network.long
 import com.kirin.bilitv.core.network.obj
@@ -10,7 +11,9 @@ import com.kirin.bilitv.core.network.rootObject
 import com.kirin.bilitv.core.network.string
 import com.kirin.bilitv.core.player.BiliPlaybackHeaders
 import com.kirin.bilitv.core.storage.SessionStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
@@ -145,8 +148,187 @@ class LiveRepository(
     return best
   }
 
+  // ---- F7 S3 直播列表三级降级链 ----
+
+  /** 登录态判定：nav data.isLogin。请求异常时按未登录保守处理（跳过整条关注链路）。 */
+  suspend fun fetchNavLogin(): Boolean {
+    return runCatching {
+      val sessData = sessionStore.sessData.first()
+      val biliJct = sessionStore.biliJct.first()
+      val root = apiClient.getJson(
+        url = BiliApiEndpoints.LiveNav,
+        sessData = sessData,
+        biliJct = biliJct,
+      ).rootObject()
+      root.obj("data")?.boolean("isLogin") == true
+    }.getOrDefault(false)
+  }
+
+  /** L1 关注开播：主端点 following（过滤 live_status==1），空/失败时交叉校验 w_live_users。 */
+  suspend fun loadFollowingLive(): List<LiveRoomSummary> {
+    val sessData = sessionStore.sessData.first()
+    val biliJct = sessionStore.biliJct.first()
+    val primary = runCatching {
+      fetchFollowing(sessData, biliJct)
+    }.getOrDefault(emptyList())
+    if (primary.isNotEmpty()) {
+      return primary
+    }
+    return fetchWLiveUsers()
+  }
+
+  /** L3 推荐兜底：主 getMoreRecList（10s 超时 + 1 次重试），空/失败回退 get_user_recommend。 */
+  suspend fun loadRecommendLive(): List<LiveRoomSummary> {
+    val primary = runCatching {
+      retryOnce { withTimeout(LiveListRequestTimeoutMs) { fetchMoreRecList() } }
+    }.getOrDefault(emptyList())
+    if (primary.isNotEmpty()) {
+      return primary
+    }
+    return retryOnce { withTimeout(LiveListRequestTimeoutMs) { fetchUserRecommend() } }
+  }
+
+  private suspend fun fetchFollowing(
+    sessData: String?,
+    biliJct: String?,
+  ): List<LiveRoomSummary> {
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.LiveFollowing,
+      params = mapOf("page" to "1", "page_size" to "20"),
+      sessData = sessData,
+      biliJct = biliJct,
+    ).rootObject()
+    requireCodeOk(root, "live-following")
+    val list = root.obj("data")?.get("list") as? JsonArray ?: return emptyList()
+    return list.mapNotNull { element ->
+      val item = element as? JsonObject ?: return@mapNotNull null
+      if (item.int("live_status") != 1) return@mapNotNull null
+      val roomId = item.long("roomid")
+      if (roomId <= 0L) return@mapNotNull null
+      val face = item.string("face")
+      val cover = item.string("room_cover").ifBlank { face }
+      val area = item.string("area_name_v2").ifBlank { item.string("area_name") }
+      LiveRoomSummary(
+        roomId = roomId,
+        title = item.string("title"),
+        anchorName = item.string("uname"),
+        cover = cover,
+        online = OnlineUnknown,
+        areaName = area,
+        face = face,
+      )
+    }
+  }
+
+  private suspend fun fetchWLiveUsers(): List<LiveRoomSummary> {
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.LiveWLiveUsers,
+      params = mapOf("size" to "20"),
+    ).rootObject()
+    requireCodeOk(root, "live-w-live-users")
+    val items = root.obj("data")?.get("items") as? JsonArray ?: return emptyList()
+    return items.mapNotNull { element ->
+      val item = element as? JsonObject ?: return@mapNotNull null
+      val roomId = extractRoomId(item.string("link")) ?: return@mapNotNull null
+      val face = item.string("face")
+      val anchorName = item.string("uname")
+      LiveRoomSummary(
+        roomId = roomId,
+        title = item.string("title").ifBlank { anchorName },
+        anchorName = anchorName,
+        cover = face,
+        online = OnlineUnknown,
+        areaName = "",
+        face = face,
+      )
+    }
+  }
+
+  private suspend fun fetchMoreRecList(): List<LiveRoomSummary> {
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.LiveMoreRecList,
+      params = mapOf("platform" to "web"),
+    ).rootObject()
+    requireCodeOk(root, "live-more-rec")
+    val list = root.obj("data")?.get("recommend_room_list") as? JsonArray ?: return emptyList()
+    return list.mapNotNull { element ->
+      val item = element as? JsonObject ?: return@mapNotNull null
+      val roomId = item.long("roomid")
+      if (roomId <= 0L) return@mapNotNull null
+      val cover = item.string("cover")
+        .ifBlank { item.string("keyframe") }
+        .ifBlank { item.string("face") }
+      val area = listOf(item.string("area_v2_name"), item.string("area_v2_parent_name"))
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+      LiveRoomSummary(
+        roomId = roomId,
+        title = item.string("title"),
+        anchorName = item.string("uname"),
+        cover = cover,
+        online = item.long("online"),
+        areaName = area,
+        face = item.string("face"),
+      )
+    }
+  }
+
+  private suspend fun fetchUserRecommend(): List<LiveRoomSummary> {
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.LiveUserRecommend,
+      params = mapOf("platform" to "web", "page" to "1", "page_size" to "20"),
+    ).rootObject()
+    requireCodeOk(root, "live-user-recommend")
+    val list = root["data"] as? JsonArray ?: return emptyList()
+    return list.mapNotNull { element ->
+      val item = element as? JsonObject ?: return@mapNotNull null
+      val roomId = item.long("roomid")
+      if (roomId <= 0L) return@mapNotNull null
+      val cover = item.string("system_cover").ifBlank { item.string("user_cover") }
+      LiveRoomSummary(
+        roomId = roomId,
+        title = item.string("title"),
+        anchorName = item.string("uname"),
+        cover = cover,
+        online = item.long("online"),
+        areaName = item.string("areaName"),
+        face = item.string("face"),
+      )
+    }
+  }
+
+  private fun requireCodeOk(root: JsonObject, context: String) {
+    val code = root.int("code")
+    if (code != 0) {
+      throw com.kirin.bilitv.core.network.BiliApiCodeException(
+        context = context,
+        code = code,
+        biliMessage = root.string("message"),
+      )
+    }
+  }
+
+  private suspend fun <T> retryOnce(block: suspend () -> T): T {
+    return try {
+      block()
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: Exception) {
+      block()
+    }
+  }
+
+  private fun extractRoomId(link: String): Long? {
+    if (link.isBlank()) return null
+    val explicit = Regex("""live\.bilibili\.com/(\d+)""").find(link)?.groupValues?.getOrNull(1)
+    val relative = explicit ?: Regex("""/(\d+)""").find(link)?.groupValues?.getOrNull(1)
+    return relative?.toLongOrNull()?.takeIf { it > 0L }
+  }
+
   companion object {
     const val LogTag = "LivePlayer"
+    const val OnlineUnknown = -1L
+    const val LiveListRequestTimeoutMs = 10_000L
   }
 }
 

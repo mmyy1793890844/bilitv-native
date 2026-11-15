@@ -38,3 +38,21 @@ data class LiveStreamInfo(
   val m3u8Url: String,
   val host: String,
 )
+
+/** F7 S3 直播列表卡片。[online] 为 -1 表示来源无在线数字段（L1），UI 不得显示 0 人或编造。 */
+data class LiveRoomSummary(
+  val roomId: Long,
+  val title: String,
+  val anchorName: String,
+  val cover: String,
+  val online: Long,
+  val areaName: String,
+  val face: String,
+)
+
+/** 三级降级链层级标识，用于在 UI 明示当前处于哪一级。 */
+enum class LiveTier {
+  Following,
+  Recommend,
+  RoomInput,
+}

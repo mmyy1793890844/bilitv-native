@@ -46,6 +46,7 @@ import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Locale
 
 /**
  * S2 最小直播播放页：只做「单个固定房间号出画面」。
@@ -252,7 +253,7 @@ fun LivePlayerScreen(
         }
         info?.let {
           Text(
-            text = stringResource(R.string.live_online, it.online.toOnlineText()),
+            text = stringResource(R.string.live_online, it.online.formatLiveOnlineText()),
             color = BiliColors.TextSecondary,
             fontSize = BiliTypography.PlayerStatus,
           )
@@ -283,10 +284,21 @@ fun LivePlayerScreen(
   }
 }
 
-private fun Long.toOnlineText(): String {
+@Composable
+private fun Long.formatLiveOnlineText(): String {
+  val wanSuffix = stringResource(R.string.live_online_wan)
+  val qianSuffix = stringResource(R.string.live_online_qian)
   return when {
-    this >= 10_000L -> "${this / 10_000L}.${(this % 10_000L) / 1_000L}万"
-    this in 1_000L..9_999L -> "${this / 1_000L}.${(this % 1_000L) / 100L}千"
+    this >= 10_000L -> String.format(
+      Locale.US,
+      wanSuffix,
+      "${this / 10_000L}.${(this % 10_000L) / 1_000L}",
+    )
+    this in 1_000L..9_999L -> String.format(
+      Locale.US,
+      qianSuffix,
+      "${this / 1_000L}.${(this % 1_000L) / 100L}",
+    )
     else -> this.toString()
   }
 }

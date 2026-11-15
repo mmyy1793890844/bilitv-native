@@ -3,6 +3,7 @@ package com.kirin.bilitv.ui.shell
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -53,6 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import coil.compose.AsyncImage
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
+import com.kirin.bilitv.BiliTvApplication
+import com.kirin.bilitv.LivePlayerActivity
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.auth.AuthRepository
 import com.kirin.bilitv.core.cache.AppCacheManager
@@ -67,6 +70,8 @@ import com.kirin.bilitv.core.player.DanmakuSettingsStore
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.model.isWatchCompleted
 import com.kirin.bilitv.core.model.shouldAdvanceToNextHistoryEpisode
+import com.kirin.bilitv.core.live.LiveDefaults
+import com.kirin.bilitv.core.live.LiveRepository
 import com.kirin.bilitv.core.settings.AppPerformancePolicy
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.settings.AppSettings
@@ -95,6 +100,8 @@ import com.kirin.bilitv.ui.input.LocalInteractionMode
 import com.kirin.bilitv.ui.input.LocalInteractionProfile
 import com.kirin.bilitv.ui.input.rememberInteractionProfile
 import com.kirin.bilitv.ui.login.AccountScreen
+import com.kirin.bilitv.ui.live.LiveListScreen
+import com.kirin.bilitv.ui.live.LiveListViewModel
 import com.kirin.bilitv.ui.player.PlaybackSessionViewModel
 import com.kirin.bilitv.ui.player.PlayerScreen
 import com.kirin.bilitv.ui.search.SearchFocusState
@@ -213,6 +220,15 @@ fun BiliTvApp(
       HistoryFeedViewModel.factory(videoRepository)
     },
   )
+  val liveRepository = remember(context) {
+    val app = context.applicationContext as BiliTvApplication
+    LiveRepository(app.appContainer.apiClient, app.appContainer.sessionStore)
+  }
+  val liveViewModel: LiveListViewModel = viewModel(
+    factory = remember(liveRepository) {
+      LiveListViewModel.factory(liveRepository)
+    },
+  )
   val playbackSessionViewModel: PlaybackSessionViewModel = viewModel(
     factory = PlaybackSessionViewModel.Factory,
   )
@@ -236,6 +252,7 @@ fun BiliTvApp(
   var featuredContentFocusKey by remember { mutableIntStateOf(0) }
   val dynamicFeedFocusState = remember { UserFeedFocusState() }
   val historyFeedFocusState = remember { UserFeedFocusState() }
+  val liveFocusState = remember { UserFeedFocusState() }
   val searchFocusState = remember { SearchFocusState() }
   var initialHomeFocusPending by remember { mutableStateOf(true) }
   var startupShellFocusPending by remember {
@@ -245,6 +262,7 @@ fun BiliTvApp(
   var featuredManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var dynamicManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var historyManualRefreshKey by rememberSaveable { mutableStateOf(0) }
+  var liveManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var lastAppExitBackPressMs by remember { mutableStateOf(0L) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
@@ -285,6 +303,7 @@ fun BiliTvApp(
       AppDestination.Featured -> featuredManualRefreshKey += 1
       AppDestination.Dynamic -> dynamicManualRefreshKey += 1
       AppDestination.History -> historyManualRefreshKey += 1
+      AppDestination.Live -> liveManualRefreshKey += 1
       else -> Unit
     }
   }
@@ -569,6 +588,7 @@ fun BiliTvApp(
           index = historyFeedFocusState.focusedVideoIndex,
           key = historyFeedFocusState.focusedVideoKey,
         )
+        AppDestination.Live -> null
         AppDestination.Settings -> null
       }
       playbackFocusOrigin?.let(navigationViewModel::rememberPlaybackFocusOrigin)
@@ -605,6 +625,16 @@ fun BiliTvApp(
       }
     }
 
+    // F7 S3：直播复用 S2 已验收的 LivePlayerActivity（显式 Intent，extra 与 am start 一致），
+    // 不接入点播 PlaybackSessionViewModel，避免影响 4K 点播链路。
+    fun startLiveRoom(roomId: Long) {
+      val intent = Intent(context, LivePlayerActivity::class.java).apply {
+        putExtra(LiveDefaults.ExtraRoomId, roomId.toString())
+        putExtra(LiveDefaults.ExtraQn, LiveDefaults.Qn)
+      }
+      context.startActivity(intent)
+    }
+
     fun finishPlaybackWithSharedTransition() {
       val playbackFocusOrigin = navigationViewModel.consumePlaybackFocusOrigin()
       playbackFocusOrigin?.let { origin ->
@@ -629,6 +659,7 @@ fun BiliTvApp(
             historyFeedFocusState.focusedVideoIndex = origin.index
             historyFeedFocusState.focusedVideoKey = origin.key
           }
+          AppDestination.Live -> Unit
           AppDestination.Settings -> Unit
         }
       }
@@ -855,6 +886,21 @@ fun BiliTvApp(
                   onMoveLeftToNav = ::requestSidebarFocus,
                   onVideoSelected = { video ->
                     startPlaybackFromCard(video)
+                  },
+                )
+                AppDestination.Live -> LiveListScreen(
+                  viewModel = liveViewModel,
+                  focusState = liveFocusState,
+                  autoRefreshOnSwitch = autoRefreshOnSwitch,
+                  manualRefreshKey = liveManualRefreshKey,
+                  firstItemFocusRequester = shellFocusState.liveFocusRequester,
+                  restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.Live),
+                  onRestoreFocusHandled = { key ->
+                    shellFocusState.clearFocusRestoreRequest(AppDestination.Live, key)
+                  },
+                  onMoveLeftToNav = ::requestSidebarFocus,
+                  onVideoSelected = { video ->
+                    startLiveRoom(video.cid)
                   },
                 )
                 AppDestination.Settings -> SettingsScreen(

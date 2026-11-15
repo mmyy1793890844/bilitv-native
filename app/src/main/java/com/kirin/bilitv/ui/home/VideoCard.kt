@@ -79,6 +79,7 @@ enum class VideoCardMode {
   Standard,
   Dynamic,
   History,
+  Live,
 }
 
 @Composable
@@ -340,6 +341,7 @@ private fun MetadataRow(
     VideoCardMode.Standard,
     VideoCardMode.Dynamic -> video.pubdateText(relativeText)
     VideoCardMode.History -> video.viewAtText(relativeText)
+    VideoCardMode.Live -> video.liveArea
   }
   val ownerColor = if (focusEffectsEnabled) {
     animateColorAsState(
@@ -641,6 +643,12 @@ private fun VideoCover(
         video = video,
         modifier = Modifier.align(Alignment.BottomCenter),
       )
+      VideoCardMode.Live -> LiveCoverMetadata(
+        video = video,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(horizontal = BiliSpacing.Sm, vertical = BiliSpacing.Sm),
+      )
     }
   }
 }
@@ -764,6 +772,28 @@ private fun VideoMetric(
       lineHeight = BiliTypography.CardOverlayLineHeight,
       maxLines = 1,
     )
+  }
+}
+
+@Composable
+private fun LiveCoverMetadata(video: VideoSummary, modifier: Modifier = Modifier) {
+  Row(
+    modifier = modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Row(
+      modifier = Modifier.weight(1f),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // 在线人数未知（L1 来源无 online 字段，哨兵 -1）时不显示 0 人，也不编造数值。
+      if (video.view >= 0) {
+        VideoMetric(
+          iconRes = R.drawable.ic_video_play_count,
+          contentDescription = stringResource(R.string.video_play_count_content_description),
+          text = video.view.formatCompactCountText(),
+        )
+      }
+    }
   }
 }
 
