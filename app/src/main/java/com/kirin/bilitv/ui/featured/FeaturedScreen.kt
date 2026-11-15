@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -107,6 +108,9 @@ internal fun FeaturedScreen(
   completionBehavior: FeaturedCompletionBehavior,
   danmakuSettingsStore: DanmakuSettingsStore,
   onMoveLeftToNav: () -> Boolean,
+  sidebarRevealed: Boolean,
+  onCollapseSidebar: () -> Unit,
+  contentFocusRequestKey: Int,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
 
@@ -156,6 +160,9 @@ internal fun FeaturedScreen(
     completionBehavior = completionBehavior,
     danmakuSettingsStore = danmakuSettingsStore,
     onMoveLeftToNav = onMoveLeftToNav,
+    sidebarRevealed = sidebarRevealed,
+    onCollapseSidebar = onCollapseSidebar,
+    contentFocusRequestKey = contentFocusRequestKey,
   )
 }
 
@@ -176,6 +183,9 @@ private fun FeaturedInlineFeed(
   completionBehavior: FeaturedCompletionBehavior,
   danmakuSettingsStore: DanmakuSettingsStore,
   onMoveLeftToNav: () -> Boolean,
+  sidebarRevealed: Boolean,
+  onCollapseSidebar: () -> Unit,
+  contentFocusRequestKey: Int,
 ) {
   var activeIndex by rememberSaveable { mutableIntStateOf(0) }
   var manualNextToken by remember { mutableIntStateOf(0) }
@@ -217,6 +227,14 @@ private fun FeaturedInlineFeed(
 
   // 首次进入即定位到内容区并开播；从设置返回时按记录的位置恢复。
   LaunchedEffect(Unit) {
+    runCatching { contentFocusRequester.requestFocus() }
+  }
+  // F5：外壳要求把焦点收回内容区（进精选 / 侧栏收起），等一帧让侧栏动画与布局就位后再请求。
+  LaunchedEffect(contentFocusRequestKey) {
+    if (contentFocusRequestKey <= 0) {
+      return@LaunchedEffect
+    }
+    withFrameNanos { }
     runCatching { contentFocusRequester.requestFocus() }
   }
   LaunchedEffect(firstItemFocusRequester) {
@@ -271,6 +289,12 @@ private fun FeaturedInlineFeed(
     previewPositionMs = next
     previewTick += 1
     controlsVisible = true
+    if (DiagControlLogs) {
+      Log.i(
+        DiagControlLogTag,
+        "seekPreview delta=$deltaMs from=$base to=$next t=${SystemClock.elapsedRealtime()} ms",
+      )
+    }
   }
 
   fun togglePlayPause() {
@@ -297,6 +321,9 @@ private fun FeaturedInlineFeed(
       focusState.focusedVideoKey = videos[target].bvid
       // 切条解除菜单钉住；信息层交给新片首帧回调重新亮起（不在这里隐藏，避免旧片信息残留两套时序）。
       menuOpen = false
+      if (DiagControlLogs) {
+        Log.i(DiagControlLogTag, "switch delta=$delta from=$currentIndex to=$target t=${SystemClock.elapsedRealtime()} ms")
+      }
     }
     if (delta > 0 && target >= videos.lastIndex - FeaturedLoadMoreFocusThreshold && !endReached) {
       onLoadMore()
@@ -340,7 +367,7 @@ private fun FeaturedInlineFeed(
     danmakuSyncToken += 1
   }
 
-  // 返回键：一次按键内先清控件层状态，再立刻把焦点交给侧栏。
+  // 返回键：A 态（侧栏收起）唯一唤出侧栏的方式；B 态（侧栏已浮出）改为收起侧栏 + 焦点回视频，不退出应用。
   fun backToSidebar() {
     previewPositionMs = null
     hideControls()
@@ -348,7 +375,11 @@ private fun FeaturedInlineFeed(
   }
 
   BackHandler {
-    backToSidebar()
+    if (sidebarRevealed) {
+      onCollapseSidebar()
+    } else {
+      backToSidebar()
+    }
   }
 
   val featuredPlayerAreaDescription = stringResource(R.string.featured_player_area)
@@ -362,7 +393,14 @@ private fun FeaturedInlineFeed(
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
         }
-        val controlsLayerActive = controlsVisible || menuOpen || previewPositionMs != null
+        if (DiagControlLogs && (event.key == Key.DirectionUp || event.key == Key.DirectionDown)) {
+          // 注入时刻用系统 KeyEvent.eventTime（设备时钟域），用来量「按键→切条生效」的真实延迟。
+          Log.i(
+            DiagControlLogTag,
+            "keyDown key=${event.key} eventTime=${event.nativeKeyEvent.eventTime} " +
+              "now=${SystemClock.elapsedRealtime()} ms",
+          )
+        }
         when (event.key) {
           Key.Menu -> {
             if (menuOpen) {
@@ -397,25 +435,22 @@ private fun FeaturedInlineFeed(
             true
           }
           Key.Back -> {
-            backToSidebar()
+            // F5：侧栏已浮出时返回 = 收起侧栏 + 焦点回视频；未浮出时返回 = 唤出侧栏（唯一唤出方式）。
+            if (sidebarRevealed) {
+              onCollapseSidebar()
+            } else {
+              backToSidebar()
+            }
             true
           }
           Key.DirectionLeft -> {
-            if (controlsLayerActive) {
-              updatePreviewSeek(-FeaturedSeekStepMs)
-              true
-            } else {
-              onMoveLeftToNav()
-            }
+            // F5：左右对称 ±10s seek，都亮即时信息层；侧栏不再由左键唤出，只由返回键唤出。
+            updatePreviewSeek(-FeaturedSeekStepMs)
+            true
           }
           Key.DirectionRight -> {
-            if (controlsLayerActive) {
-              updatePreviewSeek(FeaturedSeekStepMs)
-              true
-            } else {
-              // 消费按键，避免焦点从内容区冒泡丢失。
-              true
-            }
+            updatePreviewSeek(FeaturedSeekStepMs)
+            true
           }
           Key.DirectionCenter,
           Key.NumPadEnter,

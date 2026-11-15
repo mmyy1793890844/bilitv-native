@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import com.kirin.bilitv.core.storage.UserSession
 import com.kirin.bilitv.ui.theme.BiliMotion
@@ -40,6 +43,7 @@ internal fun TvAppScaffold(
   onMoveRight: (AppDestination) -> Boolean,
   immersiveContent: Boolean = false,
   sidebarVisible: Boolean = true,
+  onSidebarKeyEvent: () -> Unit = {},
   content: @Composable () -> Unit,
 ) {
   if (immersiveContent) {
@@ -57,18 +61,29 @@ internal fun TvAppScaffold(
         exit = fadeOut(animationSpec = tween(durationMillis = BiliMotion.OverlayMs)),
         modifier = Modifier.align(Alignment.TopStart),
       ) {
-        AppSidebar(
-          selectedDestination = selectedDestination,
-          accountSelected = accountSelected,
-          userSession = userSession,
-          autoConfirmOnFocus = autoConfirmOnFocus,
-          accountFocusRequester = accountFocusRequester,
-          navFocusRequesters = navFocusRequesters,
-          onAccountSelected = onAccountSelected,
-          onDestinationSelected = onDestinationSelected,
-          shouldAutoConfirmDestination = shouldAutoConfirmDestination,
-          onMoveRight = onMoveRight,
-        )
+        // F5：侧栏内任意按键（上下左右/OK/菜单）都重置 4 秒自动收起计时。
+        // 预览阶段只上报、不消费，按键仍按原有焦点逻辑处理，AppSidebar 内部一行未改。
+        Box(
+          modifier = Modifier.onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown) {
+              onSidebarKeyEvent()
+            }
+            false
+          },
+        ) {
+          AppSidebar(
+            selectedDestination = selectedDestination,
+            accountSelected = accountSelected,
+            userSession = userSession,
+            autoConfirmOnFocus = autoConfirmOnFocus,
+            accountFocusRequester = accountFocusRequester,
+            navFocusRequesters = navFocusRequesters,
+            onAccountSelected = onAccountSelected,
+            onDestinationSelected = onDestinationSelected,
+            shouldAutoConfirmDestination = shouldAutoConfirmDestination,
+            onMoveRight = onMoveRight,
+          )
+        }
       }
     }
     return

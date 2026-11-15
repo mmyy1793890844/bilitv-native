@@ -21,6 +21,7 @@ internal fun AdaptiveAppScaffold(
   onMoveRight: (AppDestination) -> Boolean,
   immersiveContent: Boolean = false,
   sidebarVisible: Boolean = true,
+  onSidebarKeyEvent: () -> Unit = {},
   content: @Composable () -> Unit,
 ) {
   TvAppScaffold(
@@ -37,6 +38,7 @@ internal fun AdaptiveAppScaffold(
     onMoveRight = onMoveRight,
     immersiveContent = immersiveContent,
     sidebarVisible = sidebarVisible,
+    onSidebarKeyEvent = onSidebarKeyEvent,
     content = content,
   )
 }

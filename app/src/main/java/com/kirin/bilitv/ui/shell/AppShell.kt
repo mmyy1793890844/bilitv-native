@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
@@ -32,6 +33,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,6 +125,10 @@ import okhttp3.OkHttpClient
 
 private const val PlaybackFocusRestoreRetryCount = 8
 private const val ExitConfirmWindowMs = 3_000L
+
+// F5：精选页侧栏自动收起。日志只在测量包打开（最终包 false），不产生常驻开销。
+private const val DiagSidebarLogTag = "FeaturedSidebarDiag"
+private const val DiagSidebarLogs = true
 
 private fun isConstrainedTvUiDevice(context: android.content.Context): Boolean {
   return DeviceCapabilityProfile.isConstrainedTvUi(context)
@@ -218,9 +225,15 @@ fun BiliTvApp(
   val shellFocusState = remember { AppShellFocusState() }
   val recommendFocusState = remember { RecommendFocusState() }
   val featuredFocusState = remember { FeaturedFocusState() }
-  // F4：精选页沉浸态——侧栏默认收起（视频铺满整屏），按返回/左键时浮出并接管焦点。
+  // F4：精选页沉浸态——侧栏默认收起（视频铺满整屏），按返回时浮出并接管焦点。
+  // F5：浮出后按「亮起时刻」锚定 4 秒自动收起（SystemClock.elapsedRealtime），侧栏内任意按键重置计时。
   var featuredSidebarRevealed by remember { mutableStateOf(false) }
   var featuredSidebarFocusPending by remember { mutableStateOf(false) }
+  var featuredSidebarShownAtMs by remember { mutableLongStateOf(0L) }
+  var featuredSidebarTick by remember { mutableIntStateOf(0) }
+  // F5：内容区焦点令牌。精选页的内容焦点 requester 在 FeaturedScreen 内部，
+  // 外壳只能通过递增令牌让它自己把焦点收回来（收起侧栏 / 进入精选两种时机）。
+  var featuredContentFocusKey by remember { mutableIntStateOf(0) }
   val dynamicFeedFocusState = remember { UserFeedFocusState() }
   val historyFeedFocusState = remember { UserFeedFocusState() }
   val searchFocusState = remember { SearchFocusState() }
@@ -281,6 +294,14 @@ fun BiliTvApp(
       searchViewModel.clear()
       searchFocusState.clear()
     }
+    // F5：任何路径进入精选页都以「侧栏收起」的沉浸态开场（含从首页侧栏点「精选」进来的路径），
+    // 并把焦点明确交回内容区，避免侧栏消失后焦点悬空、上下键失效。
+    if (destination == AppDestination.Featured && selectedDestination != AppDestination.Featured) {
+      featuredSidebarRevealed = false
+      featuredSidebarFocusPending = false
+      featuredSidebarShownAtMs = 0L
+      featuredContentFocusKey += 1
+    }
     val destinationChanged = selectedDestination != destination
     if (!destinationChanged) {
       requestManualRefresh(destination)
@@ -288,14 +309,46 @@ fun BiliTvApp(
     navigationViewModel.selectDestination(destination)
   }
 
+  // F5：收起精选页侧栏并把焦点交回内容区（同一处逻辑里完成，避免「栏没了焦点还在侧栏」）。
+  fun dismissFeaturedSidebar() {
+    if (selectedDestination != AppDestination.Featured) {
+      return
+    }
+    featuredSidebarRevealed = false
+    featuredSidebarFocusPending = false
+    featuredSidebarShownAtMs = 0L
+    if (DiagSidebarLogs) {
+      Log.i(DiagSidebarLogTag, "dismiss t=${SystemClock.elapsedRealtime()} ms")
+    }
+    featuredContentFocusKey += 1
+  }
+
+  // F5：侧栏内任意按键都从「此刻」重新计 4 秒。
+  fun noteFeaturedSidebarInteraction() {
+    if (selectedDestination != AppDestination.Featured || !featuredSidebarRevealed) {
+      return
+    }
+    featuredSidebarShownAtMs = SystemClock.elapsedRealtime()
+    featuredSidebarTick += 1
+    if (DiagSidebarLogs) {
+      Log.i(DiagSidebarLogTag, "reset shownAt=$featuredSidebarShownAtMs tick=$featuredSidebarTick")
+    }
+  }
+
   fun moveIntoDestination(destination: AppDestination): Boolean {
     if (accountSelected) {
       return false
     }
     // F4：从侧栏回到精选内容区时，侧栏重新收起，让画面继续保持铺满。
+    // F5：收起时把焦点一起交回内容区（右键回视频）。
     if (destination == AppDestination.Featured) {
-      featuredSidebarRevealed = false
-      featuredSidebarFocusPending = false
+      if (selectedDestination == AppDestination.Featured && featuredSidebarRevealed) {
+        dismissFeaturedSidebar()
+      } else {
+        featuredSidebarRevealed = false
+        featuredSidebarFocusPending = false
+        featuredSidebarShownAtMs = 0L
+      }
     }
     if (selectedDestination != destination) {
       selectDestination(destination)
@@ -310,11 +363,17 @@ fun BiliTvApp(
   }
 
   fun requestSidebarFocus(): Boolean {
-    // F4：精选页是沉浸态，侧栏默认收起（视频铺满整屏）。此时按返回/左键先把侧栏浮出来，
+    // F4：精选页是沉浸态，侧栏默认收起（视频铺满整屏）。此时按返回先把侧栏浮出来，
     // 等它组合完成后再请求焦点（同一帧里侧栏还不存在，直接 requestFocus 会失败）。
+    // F5：浮出瞬间记下亮起时刻，4 秒无操作自动收起。
     if (selectedDestination == AppDestination.Featured && !featuredSidebarRevealed) {
+      featuredSidebarShownAtMs = SystemClock.elapsedRealtime()
+      featuredSidebarTick += 1
       featuredSidebarRevealed = true
       featuredSidebarFocusPending = true
+      if (DiagSidebarLogs) {
+        Log.i(DiagSidebarLogTag, "reveal shownAt=$featuredSidebarShownAtMs")
+      }
       return true
     }
     return runCatching {
@@ -363,6 +422,30 @@ fun BiliTvApp(
     if (focused) {
       featuredSidebarFocusPending = false
     }
+  }
+
+  // F5：精选页侧栏 4 秒自动收起。计时按「亮起时刻」锚定 remainingMs（不是从协程启动算），
+  // 复用 BiliMotion.PlayerControlsAutoHideMs；收起与焦点归还放在同一段逻辑里，避免栏没了焦点还在栏里。
+  LaunchedEffect(
+    featuredSidebarRevealed,
+    featuredSidebarShownAtMs,
+    featuredSidebarTick,
+    selectedDestination,
+    accountSelected,
+  ) {
+    if (!featuredSidebarRevealed || accountSelected || selectedDestination != AppDestination.Featured) {
+      return@LaunchedEffect
+    }
+    val remainingMs = (featuredSidebarShownAtMs + BiliMotion.PlayerControlsAutoHideMs - SystemClock.elapsedRealtime())
+      .coerceIn(0L, BiliMotion.PlayerControlsAutoHideMs)
+    if (DiagSidebarLogs) {
+      Log.i(DiagSidebarLogTag, "timer start shownAt=$featuredSidebarShownAtMs remaining=$remainingMs t=${SystemClock.elapsedRealtime()} ms")
+    }
+    delay(remainingMs)
+    if (DiagSidebarLogs) {
+      Log.i(DiagSidebarLogTag, "autohide t=${SystemClock.elapsedRealtime()} ms")
+    }
+    dismissFeaturedSidebar()
   }
 
   LaunchedEffect(userSession.isLoggedIn, tvInteractionEnabled) {
@@ -637,6 +720,11 @@ fun BiliTvApp(
           )
         }
     BackHandler(enabled = activePlaybackRequest == null && !playbackSharedTransitionActive) {
+          // F5：精选页侧栏浮出态按返回 = 收起侧栏 + 焦点回视频，不进入退出应用二次确认。
+          if (!accountSelected && selectedDestination == AppDestination.Featured && featuredSidebarRevealed) {
+            dismissFeaturedSidebar()
+            return@BackHandler
+          }
           val now = SystemClock.elapsedRealtime()
           if (now - lastAppExitBackPressMs <= ExitConfirmWindowMs) {
             cancelAppExitConfirmToast()
@@ -658,6 +746,8 @@ fun BiliTvApp(
 	          immersiveContent = !accountSelected && selectedDestination == AppDestination.Featured,
 	          sidebarVisible = !accountSelected &&
 	            (selectedDestination != AppDestination.Featured || featuredSidebarRevealed),
+	          // F5：侧栏内任意按键都重置自动收起计时（不改 AppSidebar 内部）。
+	          onSidebarKeyEvent = ::noteFeaturedSidebarInteraction,
 	          onAccountSelected = {
 	            navigationViewModel.selectAccount()
 	          },
@@ -718,6 +808,9 @@ fun BiliTvApp(
                   completionBehavior = settings.featuredCompletionBehavior,
                   danmakuSettingsStore = danmakuSettingsStore,
                   onMoveLeftToNav = ::requestSidebarFocus,
+                  sidebarRevealed = featuredSidebarRevealed,
+                  onCollapseSidebar = ::dismissFeaturedSidebar,
+                  contentFocusRequestKey = featuredContentFocusKey,
                 )
                 AppDestination.Search -> SearchScreen(
                   viewModel = searchViewModel,
