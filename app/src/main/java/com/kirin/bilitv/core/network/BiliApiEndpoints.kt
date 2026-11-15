@@ -32,5 +32,11 @@ object BiliApiEndpoints {
   const val TvQrCode = "$PassportBase/x/passport-tv-login/qrcode/auth_code"
   const val TvQrPoll = "$PassportBase/x/passport-tv-login/qrcode/poll"
 
+  // ---- live (T-20261115-F7) ----
+  const val LiveBase = "https://api.live.bilibili.com"
+  const val LiveRoomInfo = "$LiveBase/room/v1/Room/get_info"
+  const val LiveRoomPlayInfo = "$LiveBase/xlive/web-room/v2/index/getRoomPlayInfo"
+  const val LiveAnchorInfo = "$LiveBase/live_user/v1/UserInfo/get_anchor_in_room"
+
   fun legacyDanmaku(cid: Long): String = "$CommentBase/$cid.xml"
 }

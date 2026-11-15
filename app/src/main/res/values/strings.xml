@@ -261,4 +261,8 @@
     <string name="settings_featured_completion_loop">重播本条</string>
     <string name="settings_featured_completion_auto_next">自动播下一条</string>
     <string name="settings_featured_completion_manual">手动确认播下一条</string>
+  <string name="live_badge">直播</string>
+  <string name="live_online">%1$s 人在看</string>
+  <string name="live_connecting">正在连接直播…</string>
+  <string name="live_error">直播加载失败：%1$s</string>
 </resources>

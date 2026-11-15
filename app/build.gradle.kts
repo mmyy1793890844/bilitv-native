@@ -28,8 +28,8 @@ android {
     applicationId = "com.kirin.bilitv"
     minSdk = 23
     targetSdk = 36
-    versionCode = 138
-    versionName = "1.0.38"
+    versionCode = 139
+    versionName = "1.0.39"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     ndk {
@@ -107,6 +107,7 @@ dependencies {
   implementation(libs.media3.datasource.okhttp)
   implementation(libs.media3.exoplayer)
   implementation(libs.media3.exoplayer.dash)
+  implementation(libs.media3.exoplayer.hls)
   implementation(libs.media3.ui)
   implementation(libs.okhttp)
   implementation(libs.okhttp.brotli)

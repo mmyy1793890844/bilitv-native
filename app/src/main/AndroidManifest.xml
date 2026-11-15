@@ -31,6 +31,11 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- T-20261115-F7 S2：最小直播播放页，独立入口，不影响侧栏与点播路径 -->
+        <activity
+            android:name=".LivePlayerActivity"
+            android:exported="true"
+            android:theme="@style/AppTheme" />
     </application>
 
 </manifest>
