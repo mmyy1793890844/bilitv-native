@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.kirin.bilitv.core.app.AppBackgroundRelease
 import com.kirin.bilitv.ui.shell.BiliTvApp
 import com.kirin.bilitv.ui.theme.BiliTvTheme
 
@@ -43,6 +44,13 @@ class MainActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     configureImmersiveWindow()
+  }
+
+  // T-30：回桌面/退后台时回收空闲播放器与封面位图缓存；有播放任务时内部直接跳过，不打断播放。
+  override fun onStop() {
+    super.onStop()
+    if (isChangingConfigurations) return
+    runCatching { AppBackgroundRelease.releaseOnBackground(applicationContext) }
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

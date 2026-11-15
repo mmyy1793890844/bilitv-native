@@ -7,6 +7,7 @@ import android.view.TextureView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -24,6 +25,9 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
+import com.kirin.bilitv.core.app.AppBackgroundRelease
+import com.kirin.bilitv.core.app.PlaybackOwners
+import com.kirin.bilitv.core.app.isIdleForBackgroundRelease
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.player.BiliMediaDataSourceFactory
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
@@ -82,7 +86,11 @@ internal fun FeaturedInlinePlayer(
 ) {
   val context = LocalContext.current
   // A6：与全屏用同一套 LoadControl（此前默认 15/50/2.5s，两边行为不一致）。
-  val player = remember { ExoPlayer.Builder(context).setLoadControl(createTvPlaybackLoadControl()).build() }
+  // T-30：退后台回收播放器后 generation 自增，这里按新值重建，避免恢复前台时拿着已 release 的实例。
+  val releaseGeneration by AppBackgroundRelease.generation.collectAsState()
+  val player = remember(releaseGeneration) {
+    ExoPlayer.Builder(context).setLoadControl(createTvPlaybackLoadControl()).build()
+  }
   var pendingManualNext by remember { mutableStateOf(false) }
   // 诊断：起播耗时（prepare → 首帧）。仅 logcat，无可见行为。
   var lastPrepareAtMs by remember { mutableLongStateOf(0L) }
@@ -93,7 +101,13 @@ internal fun FeaturedInlinePlayer(
 
   DisposableEffect(player, handle) {
     handle.player = player
+    // T-30：空闲（无 mediaItem / IDLE）时可被后台回收，正在播的一律不碰。
+    val unregisterPlayer = AppBackgroundRelease.registerPlayer(player) {
+      player.isIdleForBackgroundRelease()
+    }
     onDispose {
+      unregisterPlayer()
+      AppBackgroundRelease.setOwnerActive(PlaybackOwners.FeaturedInline, false)
       handle.player = null
       handle.isPlayingState.value = false
       // 先解绑 Surface，避免 SurfaceView 的 buffer 跟着 player.release() 一起漏（AGENTS.md:65-66，仍走 SurfaceView）。
@@ -109,6 +123,11 @@ internal fun FeaturedInlinePlayer(
       handle.durationState.value = player.duration.coerceAtLeast(0L)
       handle.bufferedState.value = player.bufferedPercentage.toLong().coerceAtLeast(0L)
       handle.isPlayingState.value = player.isPlaying
+      // T-30：把「这块界面是否有播放任务」同步给后台回收逻辑（有空媒体任务的播放器才会被回收）。
+      AppBackgroundRelease.setOwnerActive(
+        PlaybackOwners.FeaturedInline,
+        player.playbackState != Player.STATE_IDLE || player.isPlaying,
+      )
       val videoSize = player.videoSize
       handle.videoSizeState.value = IntSize(videoSize.width, videoSize.height)
       delay(PlayerProgressPollMs)
@@ -170,7 +189,7 @@ internal fun FeaturedInlinePlayer(
     }
   }
 
-  LaunchedEffect(video.bvid, codecPreference, qualityPreference) {
+  LaunchedEffect(player, video.bvid, codecPreference, qualityPreference) {
     pendingManualNext = false
     handle.endedPendingConfirm.value = false
     handle.resolvedCidState.value = 0L

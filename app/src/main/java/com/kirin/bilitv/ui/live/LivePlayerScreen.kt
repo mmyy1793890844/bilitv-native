@@ -52,6 +52,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kirin.bilitv.BiliTvApplication
 import com.kirin.bilitv.R
+import com.kirin.bilitv.core.app.AppBackgroundRelease
+import com.kirin.bilitv.core.app.PlaybackOwners
 import com.kirin.bilitv.core.live.LiveDanmakuClient
 import com.kirin.bilitv.core.live.LiveDanmakuMessage
 import com.kirin.bilitv.core.live.LiveDanmakuState
@@ -179,7 +181,10 @@ fun LivePlayerScreen(
   }
 
   DisposableEffect(player) {
+    // T-30：直播播放页整段算「有播放任务」，退后台不回收播放器。
+    AppBackgroundRelease.setOwnerActive(PlaybackOwners.LivePlayerScreen, true)
     onDispose {
+      AppBackgroundRelease.setOwnerActive(PlaybackOwners.LivePlayerScreen, false)
       player.stop()
       player.release()
     }

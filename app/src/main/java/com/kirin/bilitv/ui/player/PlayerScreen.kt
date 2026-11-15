@@ -91,6 +91,8 @@ import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kirin.bilitv.R
+import com.kirin.bilitv.core.app.AppBackgroundRelease
+import com.kirin.bilitv.core.app.PlaybackOwners
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.model.isWatchCompleted
 import com.kirin.bilitv.core.model.shouldAdvanceToNextHistoryEpisode
@@ -284,7 +286,10 @@ fun PlayerScreen(
   }
 
   DisposableEffect(Unit) {
+    // T-30：播放页整段都算「有播放任务」，退后台不回收（避免打断正在播的点播）。
+    AppBackgroundRelease.setOwnerActive(PlaybackOwners.PlayerScreen, true)
     onDispose {
+      AppBackgroundRelease.setOwnerActive(PlaybackOwners.PlayerScreen, false)
       playerCompletionCoordinator.dispose()
       onlineCountRequestJob?.cancel()
       onlineCountRequestJob = null
