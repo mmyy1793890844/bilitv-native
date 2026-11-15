@@ -16,7 +16,6 @@ internal class AppShellFocusState {
   val searchFocusRequester = FocusRequester()
   val dynamicFocusRequester = FocusRequester()
   val historyFocusRequester = FocusRequester()
-  val liveFocusRequester = FocusRequester()
   val settingsFocusRequester = FocusRequester()
 
   var playbackFocusRestoreDestination by mutableStateOf<AppDestination?>(null)
@@ -38,7 +37,6 @@ internal class AppShellFocusState {
         AppDestination.Search -> searchFocusRequester.requestFocus()
         AppDestination.Dynamic -> dynamicFocusRequester.requestFocus()
         AppDestination.History -> historyFocusRequester.requestFocus()
-        AppDestination.Live -> liveFocusRequester.requestFocus()
         AppDestination.Settings -> settingsFocusRequester.requestFocus()
       }
     }.getOrDefault(false)
@@ -85,7 +83,6 @@ internal class AppShellFocusState {
     return this == AppDestination.Recommend ||
       this == AppDestination.Featured ||
       this == AppDestination.Dynamic ||
-      this == AppDestination.History ||
-      this == AppDestination.Live
+      this == AppDestination.History
   }
 }

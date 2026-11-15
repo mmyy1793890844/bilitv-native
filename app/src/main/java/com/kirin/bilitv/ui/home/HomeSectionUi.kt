@@ -11,13 +11,6 @@ fun HomeSection.titleRes(): Int {
     HomeSection.Popular -> R.string.home_section_popular
     HomeSection.Anime -> R.string.home_section_anime
     HomeSection.Movie -> R.string.home_section_movie
-    HomeSection.Game -> R.string.home_section_game
-    HomeSection.Knowledge -> R.string.home_section_knowledge
-    HomeSection.Tech -> R.string.home_section_tech
-    HomeSection.Music -> R.string.home_section_music
-    HomeSection.Dance -> R.string.home_section_dance
-    HomeSection.Life -> R.string.home_section_life
-    HomeSection.Food -> R.string.home_section_food
-    HomeSection.Douga -> R.string.home_section_douga
+    HomeSection.Live -> R.string.home_section_live
   }
 }

@@ -27,11 +27,37 @@ internal class HomeVideoRepository(
     return when (section) {
       HomeSection.Recommend -> getRecommendVideos(idx)
       HomeSection.Popular -> getPopularVideos(page)
+      HomeSection.Live -> emptyList()
+      HomeSection.Anime -> getMergedRegionVideos(section = section, page = page)
       else -> getRegionVideos(
         tid = section.regionTid ?: return emptyList(),
         page = page,
       )
     }
+  }
+
+  /**
+   * 动漫页 = 番剧(13) + 动画(1) 合并流。副分区失败不影响主分区（runCatching 兜住），
+   * 合并后按 bvid 去重，避免同一稿件在两个分区同时上榜时出现两张一样的卡片。
+   */
+  private suspend fun getMergedRegionVideos(section: HomeSection, page: Int): List<VideoSummary> {
+    val primaryTid = section.regionTid ?: return emptyList()
+    val primary = getRegionVideos(tid = primaryTid, page = page)
+    val secondaryTid = section.secondaryRegionTid ?: return primary
+    val secondary = runCatching {
+      getRegionVideos(tid = secondaryTid, page = page)
+    }.getOrDefault(emptyList())
+    if (secondary.isEmpty()) {
+      return primary
+    }
+    val merged = ArrayList<VideoSummary>(primary.size + secondary.size)
+    val seen = HashSet<String>(primary.size + secondary.size)
+    (primary + secondary).forEach { video ->
+      if (seen.add(video.bvid)) {
+        merged.add(video)
+      }
+    }
+    return merged
   }
 
   suspend fun getRecommendVideos(idx: Int = 0): List<VideoSummary> {

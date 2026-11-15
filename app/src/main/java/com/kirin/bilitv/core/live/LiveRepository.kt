@@ -1,6 +1,8 @@
 package com.kirin.bilitv.core.live
 
 import android.util.Log
+import com.kirin.bilitv.core.auth.WbiKeyRepository
+import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.network.BiliApiClient
 import com.kirin.bilitv.core.network.BiliApiEndpoints
 import com.kirin.bilitv.core.network.boolean
@@ -30,6 +32,8 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 class LiveRepository(
   private val apiClient: BiliApiClient,
+  private val wbiKeyRepository: WbiKeyRepository,
+  private val wbiSigner: WbiSigner,
   private val sessionStore: SessionStore,
 ) {
   suspend fun playbackHeaders(): BiliPlaybackHeaders {
@@ -85,18 +89,42 @@ class LiveRepository(
     Log.i(LogTag, "playinfo room=$roomId qn_req=$requestedQn code=$code cookie=${sessData != null}")
     val data = root.obj("data")
     val liveStatus = data?.int("live_status") ?: 0
-    val stream = data?.obj("playurl_info")?.obj("playurl")?.get("stream") as? JsonArray
+    val playurl = data?.obj("playurl_info")?.obj("playurl")
+    val stream = playurl?.get("stream") as? JsonArray
       ?: throw IllegalLiveStateException("playurl_info missing (code=$code live_status=$liveStatus)")
 
     val candidate = pickHlsAvcTs(stream, roomId = roomId, requestedQn = requestedQn)
       ?: throw IllegalLiveStateException("no http_hls/ts/avc track (live_status=$liveStatus)")
 
+    val qualities = parseQualities(
+      qnDesc = playurl["g_qn_desc"] as? JsonArray,
+      acceptQn = candidate.acceptQn,
+    )
+
     Log.i(
       LogTag,
-      "stream_chosen protocol=${candidate.protocol} format=${candidate.format} codec=${candidate.codec} " +
-        "cur_qn=${candidate.servedQn} host=${candidate.host}",
+      "stream_chosen protocol=${candidate.stream.protocol} format=${candidate.stream.format} " +
+        "codec=${candidate.stream.codec} cur_qn=${candidate.stream.servedQn} host=${candidate.stream.host} " +
+        "qualities=${qualities.joinToString { quality -> "${quality.qn}:${quality.desc}" }}",
     )
-    return candidate
+    return candidate.stream.copy(qualities = qualities)
+  }
+
+  /**
+   * 档位表取 accept_qn（本房间真的能给的档）∩ g_qn_desc（档位码→中文名），
+   * 顺序沿用接口返回的原画→流畅顺序；accept_qn 缺失时退回全部 g_qn_desc。
+   */
+  private fun parseQualities(qnDesc: JsonArray?, acceptQn: List<Int>): List<LiveQuality> {
+    if (qnDesc == null) return emptyList()
+    val accept = acceptQn.toSet()
+    return qnDesc.mapNotNull { element ->
+      val item = element as? JsonObject ?: return@mapNotNull null
+      val qn = item["qn"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+      val desc = item.string("desc")
+      if (desc.isBlank()) return@mapNotNull null
+      if (accept.isNotEmpty() && qn !in accept) return@mapNotNull null
+      LiveQuality(qn = qn, desc = desc)
+    }
   }
 
   private suspend fun fetchAnchorName(roomId: Long): String {
@@ -107,8 +135,8 @@ class LiveRepository(
     return root.obj("data")?.obj("info")?.string("uname").orEmpty()
   }
 
-  private fun pickHlsAvcTs(stream: JsonArray, roomId: Long, requestedQn: Int): LiveStreamInfo? {
-    var best: LiveStreamInfo? = null
+  private fun pickHlsAvcTs(stream: JsonArray, roomId: Long, requestedQn: Int): StreamPick? {
+    var best: StreamPick? = null
     stream.forEach { element ->
       val track = element as? JsonObject ?: return@forEach
       val protocol = track.string("protocol_name")
@@ -132,20 +160,113 @@ class LiveRepository(
             .orEmpty()
           val baseUrl = codec.string("base_url")
           if (host.isBlank() || baseUrl.isBlank()) return@forEach
-          best = LiveStreamInfo(
-            roomId = roomId,
-            requestedQn = requestedQn,
-            servedQn = servedQn,
-            protocol = protocol,
-            format = formatName,
-            codec = codecName,
-            m3u8Url = host + baseUrl + extra,
-            host = host,
+          val acceptQn = (codec["accept_qn"] as? JsonArray)
+            ?.mapNotNull { qn -> qn.jsonPrimitive.intOrNull }
+            .orEmpty()
+          best = StreamPick(
+            stream = LiveStreamInfo(
+              roomId = roomId,
+              requestedQn = requestedQn,
+              servedQn = servedQn,
+              protocol = protocol,
+              format = formatName,
+              codec = codecName,
+              m3u8Url = host + baseUrl + extra,
+              host = host,
+            ),
+            acceptQn = acceptQn,
           )
         }
       }
     }
     return best
+  }
+
+  private data class StreamPick(
+    val stream: LiveStreamInfo,
+    val acceptQn: List<Int>,
+  )
+
+  // ---- vc143：分区格子 / 分区在线主播 / 直播弹幕 token ----
+
+  /** 父分区列表（游戏/娱乐/知识/体育/虚拟…），接口匿名 code=0。 */
+  suspend fun loadLiveAreas(): List<LiveArea> {
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.LiveAreaList,
+      params = mapOf("parent_area_id" to "0", "area_id" to "0"),
+    ).rootObject()
+    requireCodeOk(root, "live-areas")
+    val list = root["data"] as? JsonArray ?: return emptyList()
+    return list.mapNotNull { element ->
+      val item = element as? JsonObject ?: return@mapNotNull null
+      val id = item["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+      val name = item.string("name")
+      if (id <= 0 || name.isBlank()) null else LiveArea(id = id, name = name)
+    }
+  }
+
+  /** 分区内在播房间（Area/getRoomList，按人气排序，匿名可用）。 */
+  suspend fun loadAreaRooms(parentAreaId: Int): List<LiveRoomSummary> {
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.LiveAreaRoomList,
+      params = mapOf(
+        "platform" to "web",
+        "parent_area_id" to parentAreaId.toString(),
+        "area_id" to "0",
+        "sort_type" to "online",
+        "page" to "1",
+        "page_size" to "20",
+      ),
+    ).rootObject()
+    requireCodeOk(root, "live-area-rooms")
+    val list = root["data"] as? JsonArray ?: return emptyList()
+    return list.mapNotNull { element ->
+      val item = element as? JsonObject ?: return@mapNotNull null
+      val roomId = item.long("roomid")
+      if (roomId <= 0L) return@mapNotNull null
+      LiveRoomSummary(
+        roomId = roomId,
+        title = item.string("title"),
+        anchorName = item.string("uname"),
+        cover = item.string("cover")
+          .ifBlank { item.string("user_cover") }
+          .ifBlank { item.string("system_cover") }
+          .ifBlank { item.string("face") },
+        online = item.long("online"),
+        areaName = item.string("parent_name"),
+        face = item.string("face"),
+      )
+    }
+  }
+
+  /** 弹幕长连接参数：getDanmuInfo 不签名会 -352，这里统一走 WBI 签名。 */
+  suspend fun getDanmuInfo(roomId: Long): LiveDanmuInfo {
+    val sessData = sessionStore.sessData.first()
+    val keys = wbiKeyRepository.ensureKeys(sessData)
+    val params = mutableMapOf(
+      "id" to roomId.toString(),
+      "type" to "0",
+      "web_location" to "444.8",
+    )
+    val signed = if (keys != null) {
+      wbiSigner.sign(params, keys.imgKey, keys.subKey)
+    } else {
+      params
+    }
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.LiveDanmuInfo,
+      params = signed,
+      sessData = sessData,
+    ).rootObject()
+    requireCodeOk(root, "live-danmu-info")
+    val data = root.obj("data") ?: throw IllegalLiveStateException("danmu_info missing")
+    val token = data.string("token")
+    val hosts = (data["host_list"] as? JsonArray)
+      ?.mapNotNull { element -> (element as? JsonObject)?.string("host") }
+      ?.filter { host -> host.isNotBlank() }
+      .orEmpty()
+    Log.i(LogTag, "danmu_info room=$roomId hosts=${hosts.size} signed=${keys != null}")
+    return LiveDanmuInfo(token = token, hosts = hosts)
   }
 
   // ---- F7 S3 直播列表三级降级链 ----

@@ -112,6 +112,8 @@ internal class RecommendViewModel(
   }
 
   fun loadNextPage(section: HomeSection) {
+    // 直播分区由直播页承载，没有分页概念。
+    if (section.isLive) return
     val current = _viewState.value
     if (!section.isVisible(current)) return
 
@@ -178,6 +180,16 @@ internal class RecommendViewModel(
 
   private fun requestFirstPage(section: HomeSection, refreshKey: Int) {
     if (!section.isVisible()) return
+
+    // 直播分区不走向点播分区接口：直接落 Empty，内容由直播页自己加载。
+    if (section.isLive) {
+      val current = _viewState.value
+      _viewState.value = current.copy(
+        loadedSectionKeys = current.loadedSectionKeys + section.key,
+        sectionStates = current.sectionStates + (section.key to RecommendState.Empty),
+      )
+      return
+    }
 
     val requestId = ++nextLoadRequestId
     firstPageRequestIds[section.key] = requestId

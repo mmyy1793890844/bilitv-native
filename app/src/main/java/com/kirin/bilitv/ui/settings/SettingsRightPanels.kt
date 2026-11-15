@@ -55,6 +55,8 @@ internal fun SettingsHomeSectionsColumn(
   modifier: Modifier = Modifier,
 ) {
   val homeColors = LocalHomeColors.current
+  // vc143：直播固定常驻顶部栏，不给开关；这里只列可开关的 4 个点播分区。
+  val sectionChips = HomeSection.DefaultOrder.filter { section -> !section.isLive }
   Column(
     modifier = modifier,
     verticalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
@@ -79,7 +81,7 @@ internal fun SettingsHomeSectionsColumn(
       verticalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
       userScrollEnabled = false,
     ) {
-      itemsIndexed(HomeSection.DefaultOrder, key = { _, section -> section.key }) { index, section ->
+      itemsIndexed(sectionChips, key = { _, section -> section.key }) { index, section ->
         HomeSectionChip(
           title = stringResource(section.titleRes()),
           selected = section in settings.enabledHomeSections,

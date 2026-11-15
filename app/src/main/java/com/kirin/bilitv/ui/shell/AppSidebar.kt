@@ -80,11 +80,18 @@ internal fun AppSidebar(
   val cinematicVisualsEnabled = performancePolicy.cinematicVisualEffectsEnabled
   val liquidGlassBackdrop = LocalLiquidGlassBackdrop.current
   val liquidGlassEnabled = cinematicVisualsEnabled && performancePolicy.liquidGlassCardsEnabled && liquidGlassBackdrop != null
-  // 槽位超过 6 项时改用紧凑尺寸，保证 7 项在 1080p 单屏完整可见；6 项及以下沿用既有 token，外观不变。
-  val compactSidebar = AppDestination.entries.size > 6
-  val navItemHeight: Dp = if (compactSidebar) BiliSizing.NavItemHeightCompact else BiliSizing.NavItemHeight
-  val navGroupSpacing: Dp = if (compactSidebar) BiliSizing.SidebarNavGroupSpacingCompact else BiliSizing.SidebarNavGroupSpacing
-  val navGroupTopPadding: Dp = if (compactSidebar) BiliSizing.SidebarNavGroupTopPaddingCompact else BiliSizing.SidebarNavGroupTopPadding
+  // vc143：侧栏固定「推荐/精选/搜索/历史/设置」5 项 + 登录，直播已搬到顶部栏；
+  // 图标尺寸保持原值（不缩小），靠上排布 + 底部 weight 让 7 个槽位全部可见、设置不截断。
+  val sidebarDestinations = listOf(
+    AppDestination.Recommend,
+    AppDestination.Featured,
+    AppDestination.Search,
+    AppDestination.History,
+    AppDestination.Settings,
+  )
+  val navItemHeight: Dp = BiliSizing.NavItemHeight
+  val navGroupSpacing: Dp = BiliSizing.SidebarNavGroupSpacing
+  val navGroupTopPadding: Dp = BiliSpacing.Xl
   val sidebarShape = RoundedCornerShape(
     topStart = BiliRadius.Sidebar,
     topEnd = BiliRadius.Sidebar,
@@ -157,7 +164,7 @@ internal fun AppSidebar(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(navGroupSpacing),
     ) {
-      AppDestination.entries.forEach { destination ->
+      sidebarDestinations.forEach { destination ->
         AppNavItem(
           destination = destination,
           selected = !accountSelected && selectedDestination == destination,

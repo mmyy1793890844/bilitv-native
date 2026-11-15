@@ -51,6 +51,8 @@ import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.common.VideoGridSkeleton
+import com.kirin.bilitv.ui.live.LiveHomeScreen
+import com.kirin.bilitv.ui.live.LiveHomeViewModel
 import com.kirin.bilitv.ui.glass.biliLiquidGlassSurface
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
@@ -88,6 +90,8 @@ internal fun RecommendScreen(
   onInitialFocusRequested: () -> Unit,
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
+  liveViewModel: LiveHomeViewModel,
+  onLiveRoomSelected: (Long) -> Unit,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
   val sections = viewState.sections
@@ -126,6 +130,9 @@ internal fun RecommendScreen(
       isSectionLoaded = { section -> section.key in viewState.loadedSectionKeys },
       selectedSectionFocusRequester = selectedSectionFocusRequester,
       onMoveLeftToNav = onMoveLeftToNav,
+      onDirectionDown = {
+        runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
+      },
       onSectionSelected = { section ->
         resetFocusAndSelectSection(section = section, forceRefresh = true)
       },
@@ -149,7 +156,17 @@ internal fun RecommendScreen(
         .fillMaxSize()
         .padding(top = BiliSpacing.Xs),
     ) {
-      when (val currentState = state) {
+      when {
+        activeSection.isLive -> LiveHomeScreen(
+          viewModel = liveViewModel,
+          firstItemFocusRequester = firstItemFocusRequester,
+          onMoveLeftToNav = onMoveLeftToNav,
+          onRoomSelected = onLiveRoomSelected,
+          onBackToHeader = {
+            runCatching { selectedSectionFocusRequester.requestFocus() }
+          },
+        )
+        else -> when (val currentState = state) {
         RecommendState.Loading -> VideoGridSkeleton()
         RecommendState.Empty -> FeedStatusScreen(message = stringResource(R.string.recommend_empty))
         is RecommendState.Failed -> FeedStatusScreen(
@@ -188,6 +205,7 @@ internal fun RecommendScreen(
             onVideoSelected = onVideoSelected,
           )
         }
+        }
       }
     }
   }
@@ -202,6 +220,7 @@ private fun RecommendHeader(
   isSectionLoaded: (HomeSection) -> Boolean,
   selectedSectionFocusRequester: FocusRequester,
   onMoveLeftToNav: () -> Boolean,
+  onDirectionDown: () -> Boolean,
   onSectionSelected: (HomeSection) -> Unit,
   onSectionFocused: (HomeSection) -> Unit,
 ) {
@@ -212,7 +231,18 @@ private fun RecommendHeader(
   BoxWithConstraints(
     modifier = Modifier
       .fillMaxWidth()
-      .height(BiliSizing.HomeSectionCapsuleHeight),
+      .height(BiliSizing.HomeSectionCapsuleHeight)
+      // vc143：直播页是单容器接管的焦点模型（不是可遍历的网格），
+      // 从顶部栏按「下」必须显式把焦点送进内容区，否则 D-pad 会停在顶部栏。
+      .onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) {
+          false
+        } else if (event.key == Key.DirectionDown) {
+          onDirectionDown()
+        } else {
+          false
+        }
+      },
     contentAlignment = Alignment.Center,
   ) {
     val capsuleMaxWidth = maxWidth

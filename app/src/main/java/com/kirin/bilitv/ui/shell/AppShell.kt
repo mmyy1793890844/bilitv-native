@@ -43,6 +43,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
@@ -100,8 +105,7 @@ import com.kirin.bilitv.ui.input.LocalInteractionMode
 import com.kirin.bilitv.ui.input.LocalInteractionProfile
 import com.kirin.bilitv.ui.input.rememberInteractionProfile
 import com.kirin.bilitv.ui.login.AccountScreen
-import com.kirin.bilitv.ui.live.LiveListScreen
-import com.kirin.bilitv.ui.live.LiveListViewModel
+import com.kirin.bilitv.ui.live.LiveHomeViewModel
 import com.kirin.bilitv.ui.player.PlaybackSessionViewModel
 import com.kirin.bilitv.ui.player.PlayerScreen
 import com.kirin.bilitv.ui.search.SearchFocusState
@@ -132,6 +136,9 @@ import okhttp3.OkHttpClient
 
 private const val PlaybackFocusRestoreRetryCount = 8
 private const val ExitConfirmWindowMs = 3_000L
+// P0：精选页连续返回第 3 次（间隔 <2s）直接退出应用。
+private const val FeaturedBackExitCount = 3
+private const val FeaturedBackExitWindowMs = 2_000L
 
 // F5：精选页侧栏自动收起。日志只在测量包打开（最终包 false），不产生常驻开销。
 private const val DiagSidebarLogTag = "FeaturedSidebarDiag"
@@ -220,13 +227,13 @@ fun BiliTvApp(
       HistoryFeedViewModel.factory(videoRepository)
     },
   )
+  // vc143：直播页搬到顶部栏第 5 项，数据源与播放页共用 AppContainer 里的 LiveRepository。
   val liveRepository = remember(context) {
-    val app = context.applicationContext as BiliTvApplication
-    LiveRepository(app.appContainer.apiClient, app.appContainer.sessionStore)
+    (context.applicationContext as BiliTvApplication).appContainer.liveRepository
   }
-  val liveViewModel: LiveListViewModel = viewModel(
+  val liveHomeViewModel: LiveHomeViewModel = viewModel(
     factory = remember(liveRepository) {
-      LiveListViewModel.factory(liveRepository)
+      LiveHomeViewModel.factory(liveRepository)
     },
   )
   val playbackSessionViewModel: PlaybackSessionViewModel = viewModel(
@@ -252,7 +259,6 @@ fun BiliTvApp(
   var featuredContentFocusKey by remember { mutableIntStateOf(0) }
   val dynamicFeedFocusState = remember { UserFeedFocusState() }
   val historyFeedFocusState = remember { UserFeedFocusState() }
-  val liveFocusState = remember { UserFeedFocusState() }
   val searchFocusState = remember { SearchFocusState() }
   var initialHomeFocusPending by remember { mutableStateOf(true) }
   var startupShellFocusPending by remember {
@@ -262,10 +268,25 @@ fun BiliTvApp(
   var featuredManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var dynamicManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var historyManualRefreshKey by rememberSaveable { mutableStateOf(0) }
-  var liveManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var lastAppExitBackPressMs by remember { mutableStateOf(0L) }
+  // P0：精选页返回计数（间隔 <2s 累加，第 3 次退出）与设置页返回目标（进入设置前的页面）。
+  var featuredBackPressCount by remember { mutableStateOf(0) }
+  var lastFeaturedBackPressMs by remember { mutableStateOf(0L) }
+  var lastNonSettingsDestination by remember { mutableStateOf(AppDestination.Recommend) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+
+  // P0：记录进入设置前的页面，设置页按返回时回到这里（精选/主页/推荐）。
+  LaunchedEffect(selectedDestination, accountSelected) {
+    if (!accountSelected && selectedDestination != AppDestination.Settings) {
+      lastNonSettingsDestination = selectedDestination
+    }
+    // 离开精选页即重置三连返回计数，避免在其它页面切换后把旧计数带回精选。
+    if (selectedDestination != AppDestination.Featured) {
+      featuredBackPressCount = 0
+      lastFeaturedBackPressMs = 0L
+    }
+  }
 
   LaunchedEffect(performancePolicy.imageMemoryCacheEnabled) {
     if (!performancePolicy.imageMemoryCacheEnabled) {
@@ -303,7 +324,6 @@ fun BiliTvApp(
       AppDestination.Featured -> featuredManualRefreshKey += 1
       AppDestination.Dynamic -> dynamicManualRefreshKey += 1
       AppDestination.History -> historyManualRefreshKey += 1
-      AppDestination.Live -> liveManualRefreshKey += 1
       else -> Unit
     }
   }
@@ -588,7 +608,6 @@ fun BiliTvApp(
           index = historyFeedFocusState.focusedVideoIndex,
           key = historyFeedFocusState.focusedVideoKey,
         )
-        AppDestination.Live -> null
         AppDestination.Settings -> null
       }
       playbackFocusOrigin?.let(navigationViewModel::rememberPlaybackFocusOrigin)
@@ -659,7 +678,6 @@ fun BiliTvApp(
             historyFeedFocusState.focusedVideoIndex = origin.index
             historyFeedFocusState.focusedVideoKey = origin.key
           }
-          AppDestination.Live -> Unit
           AppDestination.Settings -> Unit
         }
       }
@@ -708,6 +726,48 @@ fun BiliTvApp(
       }
     }
 
+    // P0：精选页 3 连退。挂在播放/首页两态的共同父节点上，播放中、侧栏浮出时都能计数，
+    // 前两次放行给内层（播放器确认/侧栏收起），第 3 次直接 finish() 退出应用。
+    fun handleFeaturedTripleBack(): Boolean {
+      if (accountSelected || selectedDestination != AppDestination.Featured) {
+        return false
+      }
+      val now = SystemClock.elapsedRealtime()
+      featuredBackPressCount = if (now - lastFeaturedBackPressMs <= FeaturedBackExitWindowMs) {
+        featuredBackPressCount + 1
+      } else {
+        1
+      }
+      lastFeaturedBackPressMs = now
+      if (featuredBackPressCount >= FeaturedBackExitCount) {
+        featuredBackPressCount = 0
+        lastFeaturedBackPressMs = 0L
+        cancelAppExitConfirmToast()
+        context.findActivity()?.finish()
+        return true
+      }
+      return false
+    }
+
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .onPreviewKeyEvent { event ->
+          if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
+            handleFeaturedTripleBack()
+          } else if (
+            event.type == KeyEventType.KeyDown &&
+            event.key == Key.DirectionLeft &&
+            !accountSelected &&
+            selectedDestination == AppDestination.Settings
+          ) {
+            // P0：设置页任意焦点位置按左键一次即回左侧栏，不再需要「右栏→列表→侧栏」两跳。
+            requestSidebarFocus()
+          } else {
+            false
+          }
+        },
+    ) {
     PlaybackSharedTransitionLayout {
       AnimatedContent(
         targetState = visiblePlaybackRequest,
@@ -731,8 +791,53 @@ fun BiliTvApp(
         label = "playbackSharedTransition",
       ) { displayedPlaybackRequest ->
         PlaybackSharedAnimatedScope(animatedVisibilityScope = this) {
+      // 返回键语义统一收口：任意焦点位置（含左侧栏焦点）都先走壳层，避免返回被侧栏焦点吞掉。
+      fun handleShellBack(): Boolean {
+        if (activePlaybackRequest != null || playbackSharedTransitionActive) {
+          return false
+        }
+        val now = SystemClock.elapsedRealtime()
+        // F5：精选页侧栏浮出态按返回 = 收起侧栏 + 焦点回视频，不进入退出应用二次确认。
+        if (!accountSelected && selectedDestination == AppDestination.Featured && featuredSidebarRevealed) {
+          dismissFeaturedSidebar()
+          return true
+        }
+        // P0：精选页返回计数由根层 handleFeaturedTripleBack 统一管理，这里只做提示，不再自增计数。
+        if (!accountSelected && selectedDestination == AppDestination.Featured) {
+          showAppExitConfirmToast()
+          return true
+        }
+        // P0：设置页按返回 = 回上一级页面（进入设置前的页面），不困死在设置页。
+        if (!accountSelected && selectedDestination == AppDestination.Settings) {
+          featuredBackPressCount = 0
+          lastFeaturedBackPressMs = 0L
+          cancelAppExitConfirmToast()
+          selectDestination(lastNonSettingsDestination)
+          return true
+        }
+        if (now - lastAppExitBackPressMs <= ExitConfirmWindowMs) {
+          cancelAppExitConfirmToast()
+          context.findActivity()?.finish()
+        } else {
+          lastAppExitBackPressMs = now
+          showAppExitConfirmToast()
+        }
+        return true
+      }
+
       if (displayedPlaybackRequest == null) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            // 根层先吃返回键：侧栏焦点在时系统/Compose 默认返回链路会被吞，这里直接兜住。
+            .onPreviewKeyEvent { event ->
+              if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
+                handleShellBack()
+              } else {
+                false
+              }
+            },
+        ) {
         Box(
           modifier = Modifier
             .fillMaxSize()
@@ -751,19 +856,7 @@ fun BiliTvApp(
           )
         }
     BackHandler(enabled = activePlaybackRequest == null && !playbackSharedTransitionActive) {
-          // F5：精选页侧栏浮出态按返回 = 收起侧栏 + 焦点回视频，不进入退出应用二次确认。
-          if (!accountSelected && selectedDestination == AppDestination.Featured && featuredSidebarRevealed) {
-            dismissFeaturedSidebar()
-            return@BackHandler
-          }
-          val now = SystemClock.elapsedRealtime()
-          if (now - lastAppExitBackPressMs <= ExitConfirmWindowMs) {
-            cancelAppExitConfirmToast()
-            context.findActivity()?.finish()
-          } else {
-            lastAppExitBackPressMs = now
-            showAppExitConfirmToast()
-          }
+          handleShellBack()
         }
 	        AdaptiveAppScaffold(
 	          selectedDestination = selectedDestination,
@@ -822,6 +915,8 @@ fun BiliTvApp(
                   onVideoSelected = { video ->
                     startPlaybackFromCard(video)
                   },
+                  liveViewModel = liveHomeViewModel,
+                  onLiveRoomSelected = ::startLiveRoom,
                 )
                 AppDestination.Featured -> FeaturedScreen(
                   viewModel = featuredViewModel,
@@ -886,21 +981,6 @@ fun BiliTvApp(
                   onMoveLeftToNav = ::requestSidebarFocus,
                   onVideoSelected = { video ->
                     startPlaybackFromCard(video)
-                  },
-                )
-                AppDestination.Live -> LiveListScreen(
-                  viewModel = liveViewModel,
-                  focusState = liveFocusState,
-                  autoRefreshOnSwitch = autoRefreshOnSwitch,
-                  manualRefreshKey = liveManualRefreshKey,
-                  firstItemFocusRequester = shellFocusState.liveFocusRequester,
-                  restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.Live),
-                  onRestoreFocusHandled = { key ->
-                    shellFocusState.clearFocusRestoreRequest(AppDestination.Live, key)
-                  },
-                  onMoveLeftToNav = ::requestSidebarFocus,
-                  onVideoSelected = { video ->
-                    startLiveRoom(video.cid)
                   },
                 )
                 AppDestination.Settings -> SettingsScreen(
@@ -1072,6 +1152,7 @@ fun BiliTvApp(
       }
       }
     }
+  }
   }
 }
 }

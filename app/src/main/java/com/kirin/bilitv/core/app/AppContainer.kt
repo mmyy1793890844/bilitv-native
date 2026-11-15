@@ -6,6 +6,7 @@ import com.kirin.bilitv.core.auth.TvLoginSigner
 import com.kirin.bilitv.core.auth.WbiKeyRepository
 import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.cache.AppCacheManager
+import com.kirin.bilitv.core.live.LiveRepository
 import com.kirin.bilitv.core.network.BiliApiClient
 import com.kirin.bilitv.core.network.BiliHttpClientFactory
 import com.kirin.bilitv.core.network.VideoRepository
@@ -72,6 +73,15 @@ class AppContainer(context: Context) {
     )
   }
   val danmakuSettingsStore: DanmakuSettingsStore by lazy { DanmakuSettingsStore(appContext) }
+  // vc143：直播页与直播播放页共用同一个 LiveRepository（弹幕 token 需要 WBI 签名）。
+  val liveRepository: LiveRepository by lazy {
+    LiveRepository(
+      apiClient = apiClient,
+      wbiKeyRepository = wbiKeyRepository,
+      wbiSigner = wbiSigner,
+      sessionStore = sessionStore,
+    )
+  }
   val tvLoginSigner: TvLoginSigner by lazy { TvLoginSigner() }
   val authRepository: AuthRepository by lazy {
     AuthRepository(

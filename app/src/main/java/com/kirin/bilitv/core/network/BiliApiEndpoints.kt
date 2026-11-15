@@ -44,6 +44,11 @@ object BiliApiEndpoints {
   const val LiveWLiveUsers = "https://api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/w_live_users"
   const val LiveMoreRecList = "$LiveBase/xlive/web-interface/v1/webMain/getMoreRecList"
   const val LiveUserRecommend = "$LiveBase/room/v1/room/get_user_recommend"
+  // vc143：分区格子（父分区列表）与分区内在线主播；两个端点匿名 code=0 实测可用（见 46 号报告）。
+  const val LiveAreaList = "$LiveBase/room/v1/Area/getList"
+  const val LiveAreaRoomList = "$LiveBase/room/v1/Area/getRoomList"
+  // 直播弹幕 token/长连接地址（需 wbi 签名，匿名直连返回 -352）。
+  const val LiveDanmuInfo = "$LiveBase/xlive/web-room/v1/index/getDanmuInfo"
 
   fun legacyDanmaku(cid: Long): String = "$CommentBase/$cid.xml"
 }

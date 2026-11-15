@@ -37,6 +37,35 @@ data class LiveStreamInfo(
   val codec: String,
   val m3u8Url: String,
   val host: String,
+  /** 本房间实际可选画质档位（来自 getRoomPlayInfo 的 accept_qn ∩ g_qn_desc）。 */
+  val qualities: List<LiveQuality> = emptyList(),
+)
+
+/** 直播画质档位。[qn] 是 B 站档位码，[desc] 是接口给的档位名（原画/蓝光/超清/高清/流畅）。 */
+data class LiveQuality(
+  val qn: Int,
+  val desc: String,
+)
+
+/** 直播弹幕长连接参数（token 与 host 均由 getDanmuInfo 下发）。 */
+data class LiveDanmuInfo(
+  val token: String,
+  val hosts: List<String>,
+) {
+  val primaryHost: String get() = hosts.firstOrNull().orEmpty()
+}
+
+/** 一条直播弹幕：只保留渲染需要的三个字段，避免把原始 JSON 留在内存里。 */
+data class LiveDanmakuMessage(
+  val text: String,
+  val userName: String,
+  val receivedAtMs: Long,
+)
+
+/** 直播分区（父分区）格子。[id] 用于取该分区在线主播。 */
+data class LiveArea(
+  val id: Int,
+  val name: String,
 )
 
 /** F7 S3 直播列表卡片。[online] 为 -1 表示来源无在线数字段（L1），UI 不得显示 0 人或编造。 */

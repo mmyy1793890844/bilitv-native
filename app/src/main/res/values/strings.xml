@@ -121,7 +121,7 @@
     <string name="history_signed_out">请先登录，登录后可查看观看历史。</string>
     <string name="home_section_recommend">推荐</string>
     <string name="home_section_popular">热门</string>
-    <string name="home_section_anime">番剧</string>
+    <string name="home_section_anime">动漫</string>
     <string name="home_section_movie">影视</string>
     <string name="home_section_game">游戏</string>
     <string name="home_section_knowledge">知识</string>
@@ -282,4 +282,25 @@
   <string name="live_room_confirm">进入</string>
   <string name="live_room_invalid">房间号无效或未开播</string>
   <string name="live_room_invalid_format">请输入纯数字房间号</string>
+
+  <!-- vc143：顶部栏「直播」页三块 + 直播播放页画质/弹幕 -->
+  <string name="home_section_live">直播</string>
+  <string name="live_section_following">关注主播</string>
+  <string name="live_section_recommend">推荐主播</string>
+  <string name="live_section_areas">分类</string>
+  <string name="live_following_need_login">登录后可在这里看到关注主播</string>
+  <string name="live_following_empty">关注的主播暂未开播</string>
+  <string name="live_recommend_empty">暂时没有推荐主播</string>
+  <string name="live_areas_empty">分区暂时不可用</string>
+  <string name="live_area_rooms_empty">该分区暂无开播</string>
+  <string name="live_area_rooms_failed">分区直播加载失败</string>
+  <string name="live_area_to_rooms">进分区看看</string>
+  <string name="live_area_back">返回分区</string>
+  <string name="live_loading">正在加载…</string>
+  <string name="live_player_hint">按确认键调节画质与弹幕</string>
+  <string name="live_player_quality">画质</string>
+  <string name="live_player_danmaku">弹幕</string>
+  <string name="live_player_danmaku_on">开</string>
+  <string name="live_player_danmaku_off">关</string>
+  <string name="live_player_quality_failed">切换画质失败</string>
 </resources>

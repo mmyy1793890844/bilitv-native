@@ -12,6 +12,5 @@ enum class AppDestination(
   Featured(R.string.nav_featured, R.drawable.ic_nav_featured),
   Dynamic(R.string.nav_dynamic, R.drawable.ic_nav_dynamic),
   History(R.string.nav_history, R.drawable.ic_nav_history),
-  Live(R.string.nav_live, R.drawable.ic_nav_live),
   Settings(R.string.nav_settings, R.drawable.ic_nav_settings),
 }

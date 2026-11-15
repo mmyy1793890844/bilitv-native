@@ -133,10 +133,6 @@ object BiliSizing {
   val NavIconSize = 24.dp
   val SidebarNavGroupTopPadding = 58.dp
   val SidebarNavGroupSpacing = 26.dp
-  // 槽位超过 6 项时启用的侧栏紧凑尺寸（仅压缩项高/组间距/顶间距，图标与 pill 圆角不变）。
-  val NavItemHeightCompact = 42.dp
-  val SidebarNavGroupTopPaddingCompact = 36.dp
-  val SidebarNavGroupSpacingCompact = 18.dp
   val AccountAvatarSize = 40.dp
   val AccountAvatarContainerSize = 50.dp
   val AccountProfileAvatarSize = 96.dp
@@ -146,6 +142,11 @@ object BiliSizing {
   val AccountProfileVipBadgeSize = 34.dp
   val ContentPadding = 16.dp
   val VideoCardWidth = 248.dp
+  // vc143 直播页分区格子（与直播卡片同宽一列，便于左右键一格一格走）
+  val LiveAreaTileWidth = 208.dp
+  val LiveAreaTileHeight = 88.dp
+  // vc143 直播弹幕浮层宽度（右上角，避让左上角房间信息区）
+  val DanmakuOverlayWidth = 620.dp
   const val VideoGridColumns = 4
   val VideoGridSpacing = 10.dp
   val VideoGridHorizontalPadding = 0.dp

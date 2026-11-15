@@ -42,10 +42,13 @@ class AppSettingsStore(private val context: Context) {
       ?: kotlinx.coroutines.runBlocking { settings.first() }.also { cachedSnapshot.set(it) }
 
   val settings: Flow<AppSettings> = context.biliDataStore.data.map { preferences ->
+    // vc143：顶部栏固定 5 项，直播来自旧版本从未持久化过的 key，这里强制补上，
+    // 避免从 vc142 升级后顶部栏少了「直播」只剩 4 项。
     val enabledSections = preferences[Keys.EnabledHomeSections]
       ?.mapNotNull(HomeSection::fromKey)
       ?.toSet()
       ?.takeIf { sections -> sections.isNotEmpty() }
+      ?.plus(HomeSection.Live)
       ?: HomeSection.DefaultOrder.toSet()
 
     val autoConfirmOnFocus = preferences[Keys.AutoConfirmOnFocus] ?: false
