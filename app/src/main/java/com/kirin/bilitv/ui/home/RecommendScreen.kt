@@ -103,6 +103,9 @@ internal fun RecommendScreen(
   val activeSection = sections.firstOrNull { section -> section.key == activeSectionKey } ?: selectedSection
   val selectedSectionFocusRequester = remember { FocusRequester() }
   val state = viewState.sectionStates[activeSection.key] ?: RecommendState.Loading
+  // vc144：顶部栏按「下」那一下会被顶部栏自己消费掉（只把焦点送进内容区），
+  // 直播页是单容器焦点模型、没有可遍历的网格，所以这里额外记一个 tick 让页面自己往下切一块。
+  var liveEnterDownTick by remember { mutableIntStateOf(0) }
 
   fun resetFocusAndSelectSection(section: HomeSection, forceRefresh: Boolean) {
     focusState.reset()
@@ -131,7 +134,13 @@ internal fun RecommendScreen(
       selectedSectionFocusRequester = selectedSectionFocusRequester,
       onMoveLeftToNav = onMoveLeftToNav,
       onDirectionDown = {
-        runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
+        val focused = runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
+        if (activeSection.isLive) {
+          liveEnterDownTick += 1
+          true
+        } else {
+          focused
+        }
       },
       onSectionSelected = { section ->
         resetFocusAndSelectSection(section = section, forceRefresh = true)
@@ -165,6 +174,8 @@ internal fun RecommendScreen(
           onBackToHeader = {
             runCatching { selectedSectionFocusRequester.requestFocus() }
           },
+          enterDownTick = liveEnterDownTick,
+          onEnterDownHandled = { liveEnterDownTick = 0 },
         )
         else -> when (val currentState = state) {
         RecommendState.Loading -> VideoGridSkeleton()

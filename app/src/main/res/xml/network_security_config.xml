@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- vc144：只给 B 站直播弹幕长连接的 comet 域放开明文 ws（2243/2244），
+     它在 TLS 通道被服务端 101 后秒断时作为降级路径；其余域仍禁止明文。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">chat.bilibili.com</domain>
+        <domain includeSubdomains="true">bilibili.com</domain>
+    </domain-config>
+</network-security-config>

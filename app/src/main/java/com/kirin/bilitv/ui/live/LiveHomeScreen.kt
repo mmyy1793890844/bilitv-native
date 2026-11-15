@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -74,6 +76,9 @@ private const val LiveCardCoverWidthPx = 320
 private const val LiveCardCoverHeightPx = 180
 private const val MaxRoomIdLength = 12
 private const val CoverAspect = 9f / 16f
+// TODO(vc144 收尾删除)：本轮验证用的临时诊断日志。
+private const val DiagLiveHomeLogs = false
+private const val DiagLiveHomeTag = "LiveHomeDiag"
 
 /**
  * 顶部栏「直播」页：三块竖排 —— 关注主播 / 推荐主播 / 分区。
@@ -89,6 +94,8 @@ internal fun LiveHomeScreen(
   onMoveLeftToNav: () -> Boolean,
   onRoomSelected: (Long) -> Unit,
   onBackToHeader: () -> Unit,
+  enterDownTick: Int = 0,
+  onEnterDownHandled: () -> Unit = {},
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
   val scope = rememberCoroutineScope()
@@ -105,7 +112,9 @@ internal fun LiveHomeScreen(
   val areas = (viewState.areas as? LiveAreasState.Ready)?.areas.orEmpty()
   val areaDetail = viewState.selectedArea != null
 
-  var selectedBlock by remember { mutableIntStateOf(BlockRecommend) }
+  // vc144：进页默认停在最上面一块（关注主播）。之前默认 BlockRecommend 会让人以为「下键没反应」
+  // ——第一下实际只是把焦点从顶部栏送进内容区，块索引已经在中段，再按下也看不到位移。
+  var selectedBlock by remember { mutableIntStateOf(BlockFollowing) }
   var followingIndex by remember { mutableIntStateOf(0) }
   var recommendIndex by remember { mutableIntStateOf(0) }
   var areaIndex by remember { mutableIntStateOf(0) }
@@ -122,11 +131,15 @@ internal fun LiveHomeScreen(
   // 三块竖着排，一屏放不下：整页一个滚动容器，切块时把目标块滚进视野。
   val pageScrollState = rememberScrollState()
   val blockTops = remember { IntArray(3) }
+  // vc144：切块时用「把它滚进视野」代替手算像素位置（页面高度会随数据回来而变）。
+  val blockBringIntoView = remember { List(3) { BringIntoViewRequester() } }
 
   fun cellCount(block: Int): Int = when (block) {
     BlockFollowing -> followingRooms.size
     BlockRecommend -> recommendRooms.size
-    else -> if (areaDetail) areaRooms.size else areas.size + 1
+    // vc144：分区块在「已进某个分区但房间还没回来」的瞬间也不能算 0 格，
+    // 否则 availableBlocks 会短暂丢掉这一块，把选中块顶回第一块（焦点环跳回关注主播）。
+    else -> if (areaDetail) areaRooms.size.coerceAtLeast(1) else areas.size + 1
   }
 
   fun indexOf(block: Int): Int = when (block) {
@@ -143,15 +156,6 @@ internal fun LiveHomeScreen(
     }
   }
 
-  val availableBlocks = listOf(BlockFollowing, BlockRecommend, BlockAreas)
-    .filter { block -> cellCount(block) > 0 }
-
-  LaunchedEffect(availableBlocks) {
-    if (selectedBlock !in availableBlocks) {
-      selectedBlock = availableBlocks.firstOrNull() ?: BlockAreas
-    }
-  }
-
   /** 选中卡片离开可视窗口时才滚动，避免每次左右都跳。 */
   fun ensureVisible(listState: LazyListState, index: Int) {
     if (index < 0) return
@@ -161,14 +165,12 @@ internal fun LiveHomeScreen(
     }
   }
 
+  // vc144：三块恒在，不再按「有没有卡片」过滤。  // 之前一进页面数据还没回来，推荐块被滤掉，clamp 把选中块顶到最下面的「分类」，
+  // 于是第一下按键等于已经到了最后一块，画面一点不动（监工实测的就是这个现象）。
   fun moveBlock(direction: Int): Boolean {
-    if (availableBlocks.size <= 1 && direction < 0) {
-      onBackToHeader()
-      return true
-    }
-    val current = availableBlocks.indexOf(selectedBlock).takeIf { it >= 0 } ?: 0
-    val target = availableBlocks.getOrNull(current + direction)
-    if (target == null) {
+    val current = selectedBlock
+    val target = current + direction
+    if (target < BlockFollowing || target > BlockAreas) {
       // 已经在最上面一块再按上 = 回顶部栏；最下面一块按下则原地不动。
       if (direction < 0) {
         onBackToHeader()
@@ -182,11 +184,24 @@ internal fun LiveHomeScreen(
       else -> areaListState
     }
     ensureVisible(listState, indexOf(target))
-    val targetTop = blockTops[target]
-    if (targetTop > 0) {
-      scope.launch { pageScrollState.animateScrollTo(targetTop) }
+    if (DiagLiveHomeLogs) {
+      android.util.Log.i(
+        DiagLiveHomeTag,
+        "moveBlock dir=$direction from=$current target=$target tops=${blockTops.joinToString(",")} max=${pageScrollState.maxValue}",
+      )
     }
+    // 用 BringIntoView 让垂直滚动容器自己把目标块滚进来，不再依赖手算的像素 top。
+    scope.launch { runCatching { blockBringIntoView[target].bringIntoView() } }
     return true
+  }
+
+  // vc144：顶部栏按「下」进直播页时，那一下本身已经被顶部栏消费掉了（只负责把焦点送进来）。
+  // 用这个 tick 让页面自己再往下切一块，做到「第一次按下键就滚到推荐主播」。
+  LaunchedEffect(enterDownTick) {
+    if (enterDownTick > 0) {
+      moveBlock(1)
+      onEnterDownHandled()
+    }
   }
 
   fun moveInBlock(direction: Int): Boolean {
@@ -329,6 +344,9 @@ internal fun LiveHomeScreen(
         } else if (keypadVisible) {
           handleKeypadKey(event.key)
         } else {
+          if (DiagLiveHomeLogs) {
+            android.util.Log.i(DiagLiveHomeTag, "key=${event.key} block=$selectedBlock tick=$enterDownTick")
+          }
           handlePageKey(event.key)
         }
       }
@@ -348,7 +366,7 @@ internal fun LiveHomeScreen(
       verticalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
     ) {
       Box(
-        modifier = Modifier.onGloballyPositioned { coords -> blockTops[BlockFollowing] = coords.positionInParent().y.roundToInt() },
+        modifier = Modifier.bringIntoViewRequester(blockBringIntoView[BlockFollowing]).onGloballyPositioned { coords -> blockTops[BlockFollowing] = coords.positionInParent().y.roundToInt() },
       ) {
         LiveRoomsBlock(
           title = stringResource(R.string.live_section_following),
@@ -365,7 +383,7 @@ internal fun LiveHomeScreen(
         )
       }
       Box(
-        modifier = Modifier.onGloballyPositioned { coords -> blockTops[BlockRecommend] = coords.positionInParent().y.roundToInt() },
+        modifier = Modifier.bringIntoViewRequester(blockBringIntoView[BlockRecommend]).onGloballyPositioned { coords -> blockTops[BlockRecommend] = coords.positionInParent().y.roundToInt() },
       ) {
         LiveRoomsBlock(
           title = stringResource(R.string.live_section_recommend),
@@ -381,7 +399,7 @@ internal fun LiveHomeScreen(
         )
       }
       Box(
-        modifier = Modifier.onGloballyPositioned { coords -> blockTops[BlockAreas] = coords.positionInParent().y.roundToInt() },
+        modifier = Modifier.bringIntoViewRequester(blockBringIntoView[BlockAreas]).onGloballyPositioned { coords -> blockTops[BlockAreas] = coords.positionInParent().y.roundToInt() },
       ) {
         LiveAreasBlock(
           title = stringResource(R.string.live_section_areas),

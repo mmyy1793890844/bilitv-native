@@ -261,12 +261,15 @@ class LiveRepository(
     requireCodeOk(root, "live-danmu-info")
     val data = root.obj("data") ?: throw IllegalLiveStateException("danmu_info missing")
     val token = data.string("token")
-    val hosts = (data["host_list"] as? JsonArray)
-      ?.mapNotNull { element -> (element as? JsonObject)?.string("host") }
-      ?.filter { host -> host.isNotBlank() }
+    val hostEntries = (data["host_list"] as? JsonArray)
+      ?.mapNotNull { element -> (element as? JsonObject)?.takeIf { it.string("host").isNotBlank() } }
       .orEmpty()
-    Log.i(LogTag, "danmu_info room=$roomId hosts=${hosts.size} signed=${keys != null}")
-    return LiveDanmuInfo(token = token, hosts = hosts)
+    val hosts = hostEntries.map { entry -> entry.string("host") }
+    // vc144：端口必须跟着 host_list 走（下发 2245），之前固定 443，服务端 101 后立刻 EOF。
+    val wssPort = hostEntries.firstOrNull()?.int("wss_port")?.takeIf { port -> port > 0 } ?: DefaultWssPort
+    val wsPort = hostEntries.firstOrNull()?.int("ws_port")?.takeIf { port -> port > 0 } ?: DefaultWsPort
+    Log.i(LogTag, "danmu_info room=$roomId hosts=${hosts.size} port=$wssPort plain=$wsPort signed=${keys != null}")
+    return LiveDanmuInfo(token = token, hosts = hosts, wssPort = wssPort, wsPort = wsPort)
   }
 
   // ---- F7 S3 直播列表三级降级链 ----

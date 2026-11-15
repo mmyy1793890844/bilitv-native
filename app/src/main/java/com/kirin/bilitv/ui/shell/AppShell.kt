@@ -415,13 +415,22 @@ fun BiliTvApp(
       }
       return true
     }
-    return runCatching {
-      if (accountSelected) {
-        shellFocusState.accountFocusRequester.requestFocus()
-      } else {
-        shellFocusState.navFocusRequesters.getValue(selectedDestination).requestFocus()
+    val requester = if (accountSelected && !userSession.isLoggedIn) {
+      shellFocusState.accountFocusRequester
+    } else {
+      // vc144：账号已登录时头像是不可聚焦的（AccountStatusAvatar），若 accountSelected 还留着 true，
+      // 之前会去 requestFocus 一个不存在的节点 → 抛异常 → 左键静默失效。
+      shellFocusState.navFocusRequesters.getOrElse(selectedDestination) { shellFocusState.accountFocusRequester }
+    }
+    val focused = runCatching { requester.requestFocus() }.isSuccess
+    if (!focused) {
+      // 侧栏可能刚好在重组（例：设置页刚切进来），下一帧再试一次。
+      coroutineScope.launch {
+        withFrameNanos { }
+        runCatching { requester.requestFocus() }
       }
-    }.isSuccess
+    }
+    return true
   }
 
   fun VideoSummary.toPlaybackRequest(forceStartPosition: Boolean = false): PlaybackRequest {
@@ -758,11 +767,12 @@ fun BiliTvApp(
           } else if (
             event.type == KeyEventType.KeyDown &&
             event.key == Key.DirectionLeft &&
-            !accountSelected &&
             selectedDestination == AppDestination.Settings
           ) {
             // P0：设置页任意焦点位置按左键一次即回左侧栏，不再需要「右栏→列表→侧栏」两跳。
+            // vc144：这里必须吃掉这个左键（返回 true），否则默认焦点遍历会把焦点留在设置项。
             requestSidebarFocus()
+            true
           } else {
             false
           }

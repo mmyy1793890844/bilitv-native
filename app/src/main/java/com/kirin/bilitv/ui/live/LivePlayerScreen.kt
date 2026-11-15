@@ -54,6 +54,7 @@ import com.kirin.bilitv.BiliTvApplication
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.live.LiveDanmakuClient
 import com.kirin.bilitv.core.live.LiveDanmakuMessage
+import com.kirin.bilitv.core.live.LiveDanmakuState
 import com.kirin.bilitv.core.live.LiveDefaults
 import com.kirin.bilitv.core.live.LiveLaunchClock
 import com.kirin.bilitv.core.live.LiveQuality
@@ -113,17 +114,24 @@ fun LivePlayerScreen(
   var panelIndex by remember { mutableIntStateOf(0) }
   var qualityError by remember { mutableStateOf("") }
   var danmakuEnabled by remember { mutableStateOf(true) }
+  var danmakuState by remember { mutableStateOf(LiveDanmakuState.Connecting) }
   val danmakuMessages = remember { mutableStateListOf<LiveDanmakuMessage>() }
 
   val focusRequester = remember { FocusRequester() }
   val qualityFailedText = stringResource(R.string.live_player_quality_failed)
   val danmakuClient = remember {
-    LiveDanmakuClient(scope = danmakuScope) { message ->
-      danmakuMessages.add(message)
-      while (danmakuMessages.size > DanmakuMaxLines) {
-        danmakuMessages.removeAt(0)
-      }
-    }
+    LiveDanmakuClient(
+      scope = danmakuScope,
+      onDanmaku = { message ->
+        danmakuMessages.add(message)
+        while (danmakuMessages.size > DanmakuMaxLines) {
+          danmakuMessages.removeAt(0)
+        }
+      },
+      onStateChanged = { state ->
+        danmakuState = state
+      },
+    )
   }
 
   val player = remember {
@@ -249,10 +257,15 @@ fun LivePlayerScreen(
     val danmuInfo = runCatching { repository.getDanmuInfo(roomId) }.getOrNull()
     if (danmuInfo == null || danmuInfo.primaryHost.isBlank() || danmuInfo.token.isBlank()) {
       android.util.Log.e(LiveRepository.LogTag, "danmaku_info_unavailable room=$roomId")
+      // vc144：token / host 拿不到就直接标记不可用，不再每 3 秒重连。
+      danmakuState = LiveDanmakuState.Unavailable
       return@LaunchedEffect
     }
+    danmakuState = LiveDanmakuState.Connecting
     danmakuClient.connect(
       host = danmuInfo.primaryHost,
+      port = danmuInfo.wssPort,
+      plainPort = danmuInfo.wsPort,
       token = danmuInfo.token,
       roomId = roomId,
     )
@@ -312,7 +325,10 @@ fun LivePlayerScreen(
             } else {
               val quality = qualities.getOrNull(panelIndex)
               if (quality == null) {
-                danmakuEnabled = !danmakuEnabled
+                // 弹幕不可用（token/WS 连续失败）时这一行置灰且不可切换。
+                if (danmakuState != LiveDanmakuState.Unavailable) {
+                  danmakuEnabled = !danmakuEnabled
+                }
               } else if (quality.qn != currentQn) {
                 currentQn = quality.qn
                 panelVisible = false
@@ -471,6 +487,7 @@ fun LivePlayerScreen(
         qualities = qualities,
         currentQn = if (servedQn > 0) servedQn else currentQn,
         danmakuEnabled = danmakuEnabled,
+        danmakuAvailable = danmakuState != LiveDanmakuState.Unavailable,
         selectedIndex = panelIndex,
         modifier = Modifier
           .align(Alignment.CenterEnd)
@@ -485,6 +502,7 @@ private fun LivePlayerPanel(
   qualities: List<LiveQuality>,
   currentQn: Int,
   danmakuEnabled: Boolean,
+  danmakuAvailable: Boolean,
   selectedIndex: Int,
   modifier: Modifier = Modifier,
 ) {
@@ -519,12 +537,13 @@ private fun LivePlayerPanel(
     }
     LivePanelRow(
       label = stringResource(R.string.live_player_danmaku),
-      value = if (danmakuEnabled) {
-        stringResource(R.string.live_player_danmaku_on)
-      } else {
-        stringResource(R.string.live_player_danmaku_off)
+      value = when {
+        !danmakuAvailable -> stringResource(R.string.live_player_danmaku_unavailable)
+        danmakuEnabled -> stringResource(R.string.live_player_danmaku_on)
+        else -> stringResource(R.string.live_player_danmaku_off)
       },
       selected = selectedIndex == qualities.size,
+      enabled = danmakuAvailable,
     )
   }
 }
@@ -534,6 +553,7 @@ private fun LivePanelRow(
   label: String,
   value: String,
   selected: Boolean,
+  enabled: Boolean = true,
 ) {
   Row(
     modifier = Modifier
@@ -556,15 +576,19 @@ private fun LivePanelRow(
   ) {
     Text(
       text = label,
-      color = if (selected) BiliColors.TextPrimary else BiliColors.TextSecondary,
+      color = when {
+        !enabled -> BiliColors.TextTertiary
+        selected -> BiliColors.TextPrimary
+        else -> BiliColors.TextSecondary
+      },
       fontSize = BiliTypography.Body,
-      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      fontWeight = if (selected && enabled) FontWeight.Bold else FontWeight.Medium,
       maxLines = 1,
     )
     if (value.isNotBlank()) {
       Text(
         text = value,
-        color = BiliColors.BiliPink,
+        color = if (enabled) BiliColors.BiliPink else BiliColors.TextTertiary,
         fontSize = BiliTypography.CardMeta,
         maxLines = 1,
       )

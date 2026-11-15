@@ -51,9 +51,16 @@ data class LiveQuality(
 data class LiveDanmuInfo(
   val token: String,
   val hosts: List<String>,
+  /** vc144：host_list 里下发的端口（实测 2245）。token 与端口是一起下发的，用 443 会被服务端秒断。 */
+  val wssPort: Int = DefaultWssPort,
+  /** vc144：明文 ws 端口（实测 host_list 下发 2243）。TLS 通道被秒断时降级到它。 */
+  val wsPort: Int = DefaultWsPort,
 ) {
   val primaryHost: String get() = hosts.firstOrNull().orEmpty()
 }
+
+internal const val DefaultWssPort = 443
+internal const val DefaultWsPort = 2243
 
 /** 一条直播弹幕：只保留渲染需要的三个字段，避免把原始 JSON 留在内存里。 */
 data class LiveDanmakuMessage(
