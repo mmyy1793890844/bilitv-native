@@ -247,6 +247,7 @@
     <string name="player_speed_150">1.5 &#x500D;</string>
     <string name="player_speed_200">2.0 &#x500D;</string>
     <string name="featured_info_views">%1$s 次播放</string>
+    <string name="featured_player_area">精选视频播放区域</string>
   <string name="featured_info_quality_unknown">清晰度未知</string>
   <string name="featured_info_playing">播放中</string>
   <string name="featured_info_paused">已暂停</string>

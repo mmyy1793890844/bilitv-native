@@ -19,6 +19,8 @@ internal fun AdaptiveAppScaffold(
   onDestinationSelected: (AppDestination) -> Unit,
   shouldAutoConfirmDestination: (AppDestination) -> Boolean,
   onMoveRight: (AppDestination) -> Boolean,
+  immersiveContent: Boolean = false,
+  sidebarVisible: Boolean = true,
   content: @Composable () -> Unit,
 ) {
   TvAppScaffold(
@@ -33,6 +35,8 @@ internal fun AdaptiveAppScaffold(
     onDestinationSelected = onDestinationSelected,
     shouldAutoConfirmDestination = shouldAutoConfirmDestination,
     onMoveRight = onMoveRight,
+    immersiveContent = immersiveContent,
+    sidebarVisible = sidebarVisible,
     content = content,
   )
 }

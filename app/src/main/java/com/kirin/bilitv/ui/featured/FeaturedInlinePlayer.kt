@@ -1,8 +1,9 @@
 package com.kirin.bilitv.ui.featured
 
+import android.os.SystemClock
+import android.util.Log
 import android.view.SurfaceView
 import android.view.TextureView
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -32,7 +33,6 @@ import com.kirin.bilitv.core.player.PlaybackRequest
 import com.kirin.bilitv.core.player.createTvPlaybackLoadControl
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.ui.player.buildDashMediaItem
-import com.kirin.bilitv.ui.theme.BiliColors
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 
@@ -50,6 +50,8 @@ internal class FeaturedPlayerHandle {
   val durationState = mutableStateOf(0L)
   val bufferedState = mutableStateOf(0L)
   val isPlayingState = mutableStateOf(false)
+  /** 手动确认模式：本条已播完、等待确认键播下一条（F4-B 让确认键先吃这个语义）。 */
+  val endedPendingConfirm = mutableStateOf(false)
   val resolvedCidState = mutableLongStateOf(0L)
   /** 视频真实分辨率（0,0 表示还没解出），用于按片源宽高比自适应容器。 */
   val videoSizeState = mutableStateOf(IntSize.Zero)
@@ -82,6 +84,8 @@ internal fun FeaturedInlinePlayer(
   // A6：与全屏用同一套 LoadControl（此前默认 15/50/2.5s，两边行为不一致）。
   val player = remember { ExoPlayer.Builder(context).setLoadControl(createTvPlaybackLoadControl()).build() }
   var pendingManualNext by remember { mutableStateOf(false) }
+  // 诊断：起播耗时（prepare → 首帧）。仅 logcat，无可见行为。
+  var lastPrepareAtMs by remember { mutableLongStateOf(0L) }
   val latestAutoNext by rememberUpdatedState(onAutoNext)
   val latestCidResolved by rememberUpdatedState(onCidResolved)
   // 首帧回调：首进 / Loop 重播 / 自动切条 / 从设置返回同 bvid 都靠它触发信息层，不依赖 bvid 变化。
@@ -114,10 +118,29 @@ internal fun FeaturedInlinePlayer(
   DisposableEffect(player, completionBehavior) {
     val listener = object : Player.Listener {
       override fun onRenderedFirstFrame() {
+        if (DiagPlayerLogs) {
+          val now = SystemClock.elapsedRealtime()
+          Log.i(
+            DiagPlayerLogTag,
+            "firstFrame t=$now ms sincePrepare=${now - lastPrepareAtMs} ms",
+          )
+        }
         latestVideoStarted()
       }
 
+      override fun onIsPlayingChanged(playing: Boolean) {
+        if (DiagPlayerLogs) {
+          Log.i(DiagPlayerLogTag, "isPlaying=$playing t=${SystemClock.elapsedRealtime()} ms")
+        }
+      }
+
       override fun onPlaybackStateChanged(playbackState: Int) {
+        if (DiagPlayerLogs) {
+          Log.i(
+            DiagPlayerLogTag,
+            "state=$playbackState t=${SystemClock.elapsedRealtime()} ms",
+          )
+        }
         if (playbackState != Player.STATE_ENDED) {
           return
         }
@@ -127,7 +150,10 @@ internal fun FeaturedInlinePlayer(
             player.play()
           }
           FeaturedCompletionBehavior.AutoNext -> latestAutoNext()
-          FeaturedCompletionBehavior.Manual -> pendingManualNext = true
+          FeaturedCompletionBehavior.Manual -> {
+            pendingManualNext = true
+            handle.endedPendingConfirm.value = true
+          }
         }
       }
     }
@@ -139,12 +165,14 @@ internal fun FeaturedInlinePlayer(
   LaunchedEffect(manualNextToken) {
     if (manualNextToken > 0 && pendingManualNext && completionBehavior == FeaturedCompletionBehavior.Manual) {
       pendingManualNext = false
+      handle.endedPendingConfirm.value = false
       latestAutoNext()
     }
   }
 
   LaunchedEffect(video.bvid, codecPreference, qualityPreference) {
     pendingManualNext = false
+    handle.endedPendingConfirm.value = false
     handle.resolvedCidState.value = 0L
     // 换片不清空播放器、不 stop()：旧片暂停后 last frame 留在 SurfaceView 上，
     // 等新源 onRenderedFirstFrame 才换画面，避免 stop()+clearMediaItems() 把 surface 清成黑帧（切条黑闪）。
@@ -180,12 +208,18 @@ internal fun FeaturedInlinePlayer(
       ),
     ).createMediaSource(buildDashMediaItem(info))
     player.setMediaSource(mediaSource)
+    lastPrepareAtMs = SystemClock.elapsedRealtime()
+    if (DiagPlayerLogs) {
+      Log.i(DiagPlayerLogTag, "prepare bvid=${video.bvid} q=${info.selectedQuality.description} t=$lastPrepareAtMs ms")
+    }
     player.prepare()
     player.play()
     onStateText(info.selectedQuality.description)
   }
 
-  Box(modifier = Modifier.fillMaxSize().background(BiliColors.VideoBlack)) {
+  // 画面：SurfaceView 直接铺满上层给的尺寸（F4 起整屏铺满；上层在非 16:9 时按片源比例给尺寸）。
+  // 这里不再画任何底板色，避免再出现一圈纯黑幕布。
+  Box(modifier = Modifier.fillMaxSize()) {
     AndroidView(
       factory = { viewContext ->
         if (DiagUseTextureView) {
@@ -207,6 +241,13 @@ private const val PlayerProgressPollMs = 500L
 
 /** 临时诊断开关：仅用于截图取证（screencap 抓不到 SurfaceView 硬件层）。产品默认 false。 */
 private const val DiagUseTextureView = false
+
+/**
+ * 播放链路诊断日志（F4 取证用）：起播耗时 / 状态机 / isPlaying 翻转。
+ * 只进 logcat，不画 HUD、不改播放行为；交付包置 false。
+ */
+private const val DiagPlayerLogs = false
+private const val DiagPlayerLogTag = "FeaturedPlayerDiag"
 
 private fun VideoSummary.toInlinePlaybackRequest(cid: Long): PlaybackRequest {
   return PlaybackRequest(

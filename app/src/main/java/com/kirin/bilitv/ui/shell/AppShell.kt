@@ -218,6 +218,9 @@ fun BiliTvApp(
   val shellFocusState = remember { AppShellFocusState() }
   val recommendFocusState = remember { RecommendFocusState() }
   val featuredFocusState = remember { FeaturedFocusState() }
+  // F4：精选页沉浸态——侧栏默认收起（视频铺满整屏），按返回/左键时浮出并接管焦点。
+  var featuredSidebarRevealed by remember { mutableStateOf(false) }
+  var featuredSidebarFocusPending by remember { mutableStateOf(false) }
   val dynamicFeedFocusState = remember { UserFeedFocusState() }
   val historyFeedFocusState = remember { UserFeedFocusState() }
   val searchFocusState = remember { SearchFocusState() }
@@ -289,6 +292,11 @@ fun BiliTvApp(
     if (accountSelected) {
       return false
     }
+    // F4：从侧栏回到精选内容区时，侧栏重新收起，让画面继续保持铺满。
+    if (destination == AppDestination.Featured) {
+      featuredSidebarRevealed = false
+      featuredSidebarFocusPending = false
+    }
     if (selectedDestination != destination) {
       selectDestination(destination)
       shellFocusState.requestContentFocusRestore(destination)
@@ -302,6 +310,13 @@ fun BiliTvApp(
   }
 
   fun requestSidebarFocus(): Boolean {
+    // F4：精选页是沉浸态，侧栏默认收起（视频铺满整屏）。此时按返回/左键先把侧栏浮出来，
+    // 等它组合完成后再请求焦点（同一帧里侧栏还不存在，直接 requestFocus 会失败）。
+    if (selectedDestination == AppDestination.Featured && !featuredSidebarRevealed) {
+      featuredSidebarRevealed = true
+      featuredSidebarFocusPending = true
+      return true
+    }
     return runCatching {
       if (accountSelected) {
         shellFocusState.accountFocusRequester.requestFocus()
@@ -330,6 +345,24 @@ fun BiliTvApp(
       historyPage = historyPage,
       advanceToNextHistoryEpisode = advanceToNextEpisode,
     )
+  }
+
+  // F4：侧栏浮出后，等一帧再请求焦点（同一帧里侧栏还没组合出来）。
+  LaunchedEffect(featuredSidebarRevealed, featuredSidebarFocusPending, selectedDestination) {
+    if (!featuredSidebarRevealed || !featuredSidebarFocusPending) {
+      return@LaunchedEffect
+    }
+    withFrameNanos { }
+    val focused = runCatching {
+      if (accountSelected) {
+        shellFocusState.accountFocusRequester.requestFocus()
+      } else {
+        shellFocusState.navFocusRequesters.getValue(selectedDestination).requestFocus()
+      }
+    }.isSuccess
+    if (focused) {
+      featuredSidebarFocusPending = false
+    }
   }
 
   LaunchedEffect(userSession.isLoggedIn, tvInteractionEnabled) {
@@ -621,6 +654,10 @@ fun BiliTvApp(
 	          accountFocusRequester = shellFocusState.accountFocusRequester,
 	          navFocusRequesters = shellFocusState.navFocusRequesters,
 	          contentPaddingEnabled = accountSelected || selectedDestination != AppDestination.Search,
+	          // F4：精选页整屏承载视频（无内容内边距），侧栏改为浮层并按需浮出。
+	          immersiveContent = !accountSelected && selectedDestination == AppDestination.Featured,
+	          sidebarVisible = !accountSelected &&
+	            (selectedDestination != AppDestination.Featured || featuredSidebarRevealed),
 	          onAccountSelected = {
 	            navigationViewModel.selectAccount()
 	          },

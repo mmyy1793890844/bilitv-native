@@ -10,14 +10,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,23 +30,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.kirin.bilitv.R
+import com.kirin.bilitv.core.image.BiliImageSizing
+import com.kirin.bilitv.core.image.buildVideoThumbnailRequest
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.model.durationText
 import com.kirin.bilitv.core.player.AirJumpSegment
@@ -64,7 +73,6 @@ import com.kirin.bilitv.ui.player.TvProgressBar
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
 import com.kirin.bilitv.ui.theme.BiliMotion
-import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
 import com.kirin.bilitv.ui.theme.LocalHomeColors
@@ -168,7 +176,7 @@ private fun FeaturedInlineFeed(
   danmakuSettingsStore: DanmakuSettingsStore,
   onMoveLeftToNav: () -> Boolean,
 ) {
-  var activeIndex by remember { mutableIntStateOf(0) }
+  var activeIndex by rememberSaveable { mutableIntStateOf(0) }
   var manualNextToken by remember { mutableIntStateOf(0) }
   var stateText by remember { mutableStateOf("") }
   val contentFocusRequester = remember { FocusRequester() }
@@ -266,10 +274,17 @@ private fun FeaturedInlineFeed(
 
   fun togglePlayPause() {
     val player = playerHandle.player ?: return
-    if (player.isPlaying) {
+    val wasPlaying = player.isPlaying
+    if (wasPlaying) {
       player.pause()
     } else {
       player.play()
+    }
+    if (DiagControlLogs) {
+      Log.i(
+        DiagControlLogTag,
+        "toggle request=${if (wasPlaying) "pause" else "play"} wasPlaying=$wasPlaying t=${SystemClock.elapsedRealtime()} ms",
+      )
     }
   }
 
@@ -335,11 +350,13 @@ private fun FeaturedInlineFeed(
     backToSidebar()
   }
 
+  val featuredPlayerAreaDescription = stringResource(R.string.featured_player_area)
   Box(
     modifier = Modifier
       .fillMaxSize()
       .focusRequester(contentFocusRequester)
       .focusable()
+      .semantics { contentDescription = featuredPlayerAreaDescription }
       .onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
@@ -407,42 +424,54 @@ private fun FeaturedInlineFeed(
                 commitPreviewSeek()
                 true
               }
-              controlsLayerActive -> {
+              // F4-B：确认键 = 播放/暂停，并把信息层亮出来。
+              // 例外：手动确认模式下本条已播完（endedPendingConfirm），确认键优先吃「播下一条」的既有语义。
+              playerHandle.endedPendingConfirm.value &&
+                completionBehavior == FeaturedCompletionBehavior.Manual -> {
+                playerHandle.endedPendingConfirm.value = false
+                manualNextToken += 1
+                true
+              }
+              else -> {
                 togglePlayPause()
                 showControls()
                 true
               }
-              completionBehavior == FeaturedCompletionBehavior.Manual -> {
-                manualNextToken += 1
-                true
-              }
-              else -> false
             }
           }
           else -> false
         }
       },
   ) {
-    // 视频：内容区就地播放（侧栏由 AppShell 保留，不跳全屏 PlayerScreen）
+    // 视频：整屏铺满（精选页由 AppShell 走沉浸态，侧栏改成浮层，不再占位、不再有内容内边距）。
     val videoSize = playerHandle.videoSizeState.value
     val videoAspect = if (videoSize.width > 0 && videoSize.height > 0) {
       videoSize.width.toFloat() / videoSize.height.toFloat()
     } else {
-      0f
+      FeaturedDefaultAspect
     }
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        // 幕布：纯黑单一色。渐变在非 16:9 片源上下露出来就是主人说的「灰边」，且任何叠色都会与纯黑画面框产生色差。
-        .background(BiliColors.VideoBlack)
-        .padding(start = BiliSizing.ContentPadding, end = BiliSizing.ContentPadding),
-    ) {
-      // 画面框：按片源真实像素宽高比自适应、居中，SurfaceView 本体不做任何变换（AGENTS.md）。
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      // SurfaceView 本体不裁切、不缩放、不做变换（AGENTS.md），所以片源比例等于整屏比例时直接铺满；
+      // 只有比例不一致（4:3 / 竖屏 / 超宽）时才等比缩到片源比例居中，剩下的区域用封面静态暗化延展补满，
+      // 这样既不会拉伸变形，也不会再出现一圈纯黑幕布。
+      val boxAspect = maxWidth.value / maxHeight.value
+      val aspectMismatch = kotlin.math.abs(videoAspect - boxAspect) > FeaturedAspectTolerance
+      val widthLimited = maxWidth.value / videoAspect <= maxHeight.value
+      val videoWidth = if (widthLimited) maxWidth else (maxHeight.value * videoAspect).dp
+      val videoHeight = if (widthLimited) (maxWidth.value / videoAspect).dp else maxHeight
+      if (aspectMismatch) {
+        FeaturedVideoBackdrop(pic = currentVideo.pic, modifier = Modifier.fillMaxSize())
+      }
       Box(
         modifier = Modifier
           .align(Alignment.Center)
-          .fillMaxSize()
-          .then(if (videoAspect > 0f) Modifier.aspectRatio(videoAspect) else Modifier),
+          .then(
+            if (aspectMismatch) {
+              Modifier.size(width = videoWidth, height = videoHeight)
+            } else {
+              Modifier.fillMaxSize()
+            },
+          ),
       ) {
         FeaturedInlinePlayer(
           video = currentVideo,
@@ -479,7 +508,7 @@ private fun FeaturedInlineFeed(
           airJumpSegments = airJumpSegments,
           modifier = Modifier
             .align(Alignment.BottomStart)
-            .padding(horizontal = BiliSizing.ContentPadding),
+            .padding(horizontal = BiliSpacing.Xxl),
         )
       }
 
@@ -506,7 +535,7 @@ private fun FeaturedInlineFeed(
                   ),
                 ),
               )
-              .padding(horizontal = BiliSizing.ContentPadding, vertical = BiliSpacing.Xxl),
+              .padding(horizontal = BiliSpacing.Xxl, vertical = BiliSpacing.Xxl),
           ) {
             Text(
               text = convertChineseText(currentVideo.title),
@@ -544,7 +573,7 @@ private fun FeaturedInlineFeed(
                   ),
                 ),
               )
-              .padding(horizontal = BiliSizing.ContentPadding, vertical = BiliSpacing.Xxl),
+              .padding(horizontal = BiliSpacing.Xxl, vertical = BiliSpacing.Xxl),
           ) {
             Column {
               Row(verticalAlignment = Alignment.CenterVertically) {
@@ -592,9 +621,37 @@ private fun FeaturedInlineFeed(
   }
 }
 
+/**
+ * 非 16:9 片源的背景延展：把片源封面按比例铺满整屏再叠一层静态暗化。
+ *
+ * 只在片源比例与整屏不一致时才组合，且是一次性静态图层（不模糊、不每帧重算、不留纯黑），
+ * 用来替代主人骂的那圈黑幕布。
+ */
 @Composable
-private fun buildHintText(
-  completionBehavior: FeaturedCompletionBehavior,
+private fun FeaturedVideoBackdrop(pic: String, modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  Box(modifier = modifier.background(BiliColors.Background)) {
+    if (pic.isNotBlank()) {
+      AsyncImage(
+        model = remember(pic) {
+          buildVideoThumbnailRequest(
+            context = context,
+            url = pic,
+            widthPx = BiliImageSizing.FeaturedVideoThumbnailWidthPx,
+            heightPx = BiliImageSizing.FeaturedVideoThumbnailHeightPx,
+          )
+        },
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        alpha = BiliColors.VideoBackdropAlpha,
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
+  }
+}
+
+@Composable
+private fun buildHintText(  completionBehavior: FeaturedCompletionBehavior,
   index: Int,
   total: Int,
   stateText: String,
@@ -627,9 +684,15 @@ private const val FeaturedLoadMoreFocusThreshold = 2
 private const val FeaturedSeekStepMs = 10_000L
 private const val MetaSeparator = "  ·  "
 
+/** 片源比例未知时按 16:9 处理：避免首帧前后多一次 SurfaceView 尺寸跳变。 */
+private const val FeaturedDefaultAspect = 16f / 9f
+
+/** 片源比例与整屏比例差小于该值视为同比例（16:9 的浮点舍入不会触发重排）。 */
+private const val FeaturedAspectTolerance = 0.02f
+
 /**
  * 控件层时间戳诊断：只在 logcat 打 show/hide 时间，用于核对 4000ms 自动隐藏与 Menu 钉住，
  * 不改任何可见行为；排查完可置 false。
  */
-private const val DiagControlLogs = true
+private const val DiagControlLogs = false
 private const val DiagControlLogTag = "FeaturedControlsDiag"

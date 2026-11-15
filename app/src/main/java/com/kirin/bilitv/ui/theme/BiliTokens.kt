@@ -29,6 +29,12 @@ object BiliColors {
   val TextSecondary = Color(0xB3FFFFFF)
   val TextTertiary = Color(0x80FFFFFF)
   val Transparent = Color(0x00000000)
+
+  /**
+   * 非 16:9 片源的背景延展层透明度：封面按这个 alpha 叠在 [Background] 上，
+   * 既能看出「画面长到边」，又不会抢正片注意力（也避免再被当成一圈黑幕布）。
+   */
+  const val VideoBackdropAlpha = 0.5f
 }
 
 object BiliHomeThemeColors {
