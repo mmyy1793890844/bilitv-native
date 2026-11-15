@@ -133,6 +133,10 @@ object BiliSizing {
   val NavIconSize = 24.dp
   val SidebarNavGroupTopPadding = 58.dp
   val SidebarNavGroupSpacing = 26.dp
+  // 槽位超过 6 项时启用的侧栏紧凑尺寸（仅压缩项高/组间距/顶间距，图标与 pill 圆角不变）。
+  val NavItemHeightCompact = 42.dp
+  val SidebarNavGroupTopPaddingCompact = 36.dp
+  val SidebarNavGroupSpacingCompact = 18.dp
   val AccountAvatarSize = 40.dp
   val AccountAvatarContainerSize = 50.dp
   val AccountProfileAvatarSize = 96.dp

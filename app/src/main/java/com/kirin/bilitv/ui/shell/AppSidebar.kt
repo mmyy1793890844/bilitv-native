@@ -43,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import coil.compose.AsyncImage
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.image.BiliImageSizing
@@ -79,6 +80,11 @@ internal fun AppSidebar(
   val cinematicVisualsEnabled = performancePolicy.cinematicVisualEffectsEnabled
   val liquidGlassBackdrop = LocalLiquidGlassBackdrop.current
   val liquidGlassEnabled = cinematicVisualsEnabled && performancePolicy.liquidGlassCardsEnabled && liquidGlassBackdrop != null
+  // 槽位超过 6 项时改用紧凑尺寸，保证 7 项在 1080p 单屏完整可见；6 项及以下沿用既有 token，外观不变。
+  val compactSidebar = AppDestination.entries.size > 6
+  val navItemHeight: Dp = if (compactSidebar) BiliSizing.NavItemHeightCompact else BiliSizing.NavItemHeight
+  val navGroupSpacing: Dp = if (compactSidebar) BiliSizing.SidebarNavGroupSpacingCompact else BiliSizing.SidebarNavGroupSpacing
+  val navGroupTopPadding: Dp = if (compactSidebar) BiliSizing.SidebarNavGroupTopPaddingCompact else BiliSizing.SidebarNavGroupTopPadding
   val sidebarShape = RoundedCornerShape(
     topStart = BiliRadius.Sidebar,
     topEnd = BiliRadius.Sidebar,
@@ -131,24 +137,25 @@ internal fun AppSidebar(
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     if (userSession.isLoggedIn) {
-      AccountStatusAvatar(userSession = userSession)
+      AccountStatusAvatar(userSession = userSession, itemHeight = navItemHeight)
     } else {
       AccountNavItem(
         selected = accountSelected,
         userSession = userSession,
         autoConfirmOnFocus = autoConfirmOnFocus,
         modifier = Modifier.focusRequester(accountFocusRequester),
+        itemHeight = navItemHeight,
         onClick = onAccountSelected,
         onMoveRight = {
           onMoveRight(selectedDestination)
         },
       )
     }
-    Spacer(modifier = Modifier.height(BiliSizing.SidebarNavGroupTopPadding))
+    Spacer(modifier = Modifier.height(navGroupTopPadding))
     Column(
       modifier = Modifier.fillMaxWidth(),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(BiliSizing.SidebarNavGroupSpacing),
+      verticalArrangement = Arrangement.spacedBy(navGroupSpacing),
     ) {
       AppDestination.entries.forEach { destination ->
         AppNavItem(
@@ -156,6 +163,7 @@ internal fun AppSidebar(
           selected = !accountSelected && selectedDestination == destination,
           autoConfirmOnFocus = shouldAutoConfirmDestination(destination),
           modifier = Modifier.focusRequester(navFocusRequesters.getValue(destination)),
+          itemHeight = navItemHeight,
           onClick = {
             onDestinationSelected(destination)
           },
@@ -175,6 +183,7 @@ private fun AccountNavItem(
   userSession: UserSession,
   autoConfirmOnFocus: Boolean,
   modifier: Modifier,
+  itemHeight: Dp,
   onClick: () -> Unit,
   onMoveRight: () -> Boolean,
 ) {
@@ -214,7 +223,7 @@ private fun AccountNavItem(
     },
     modifier = modifier
       .fillMaxWidth()
-      .height(BiliSizing.NavItemHeight)
+      .height(itemHeight)
       .onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
           onMoveRight()
@@ -239,11 +248,11 @@ private fun AccountNavItem(
 }
 
 @Composable
-private fun AccountStatusAvatar(userSession: UserSession) {
+private fun AccountStatusAvatar(userSession: UserSession, itemHeight: Dp) {
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .height(BiliSizing.NavItemHeight)
+      .height(itemHeight)
       .focusProperties { canFocus = false },
     contentAlignment = Alignment.Center,
   ) {
@@ -334,6 +343,7 @@ private fun AppNavItem(
   selected: Boolean,
   autoConfirmOnFocus: Boolean,
   modifier: Modifier,
+  itemHeight: Dp,
   onClick: () -> Unit,
   onMoveRight: () -> Boolean,
 ) {
@@ -375,7 +385,7 @@ private fun AppNavItem(
     },
     modifier = modifier
       .fillMaxWidth()
-      .height(BiliSizing.NavItemHeight)
+      .height(itemHeight)
       .onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
           onMoveRight()
