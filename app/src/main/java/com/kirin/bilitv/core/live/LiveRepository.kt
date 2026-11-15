@@ -169,23 +169,23 @@ class LiveRepository(
     val sessData = sessionStore.sessData.first()
     val biliJct = sessionStore.biliJct.first()
     val primary = runCatching {
-      fetchFollowing(sessData, biliJct)
+      withLiveListRetryTimeout { fetchFollowing(sessData, biliJct) }
     }.getOrDefault(emptyList())
     if (primary.isNotEmpty()) {
       return primary
     }
-    return fetchWLiveUsers()
+    return withLiveListRetryTimeout { fetchWLiveUsers() }
   }
 
   /** L3 推荐兜底：主 getMoreRecList（10s 超时 + 1 次重试），空/失败回退 get_user_recommend。 */
   suspend fun loadRecommendLive(): List<LiveRoomSummary> {
     val primary = runCatching {
-      retryOnce { withTimeout(LiveListRequestTimeoutMs) { fetchMoreRecList() } }
+      withLiveListRetryTimeout { fetchMoreRecList() }
     }.getOrDefault(emptyList())
     if (primary.isNotEmpty()) {
       return primary
     }
-    return retryOnce { withTimeout(LiveListRequestTimeoutMs) { fetchUserRecommend() } }
+    return withLiveListRetryTimeout { fetchUserRecommend() }
   }
 
   private suspend fun fetchFollowing(
@@ -306,6 +306,11 @@ class LiveRepository(
         biliMessage = root.string("message"),
       )
     }
+  }
+
+  /** 直播列表请求统一封装：10s 超时 + 1 次重试（L1 主/交叉端点与 L3 兜底口径一致，复用同一封装）。 */
+  private suspend fun <T> withLiveListRetryTimeout(block: suspend () -> T): T {
+    return retryOnce { withTimeout(LiveListRequestTimeoutMs) { block() } }
   }
 
   private suspend fun <T> retryOnce(block: suspend () -> T): T {

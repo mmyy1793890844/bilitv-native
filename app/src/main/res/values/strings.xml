@@ -271,7 +271,6 @@
   <string name="live_tier_following">关注开播</string>
   <string name="live_tier_recommend">推荐</string>
   <string name="live_tier_room_input">房间号</string>
-  <string name="live_loading">正在加载直播…</string>
   <string name="live_empty">暂无正在开播的直播</string>
   <string name="live_failed_with_message">直播加载失败。%1$s</string>
   <string name="live_action_room_input">输入房间号</string>
