@@ -1,5 +1,7 @@
 package com.kirin.bilitv.ui.featured
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -177,6 +179,9 @@ private fun FeaturedInlineFeed(
   var menuOpen by remember { mutableStateOf(false) }
   var previewPositionMs by remember { mutableStateOf<Long?>(null) }
   var controlsTick by remember { mutableIntStateOf(0) }
+  // 控件层亮起的单调时钟时刻：自动隐藏按「亮起后 4000ms」计时，而不是按协程启动时刻，
+  // 避免换片卡顿让 recomposition 迟到、实际停留时间被拖长。
+  var controlsShownAtMs by remember { mutableLongStateOf(0L) }
   var previewTick by remember { mutableIntStateOf(0) }
   val playerHandle = remember { FeaturedPlayerHandle() }
 
@@ -214,16 +219,24 @@ private fun FeaturedInlineFeed(
 
   fun showControls(stickyMenu: Boolean = false) {
     controlsVisible = true
+    controlsShownAtMs = SystemClock.elapsedRealtime()
     if (stickyMenu) {
       menuOpen = true
     }
     controlsTick += 1
+    if (DiagControlLogs) {
+      Log.i(DiagControlLogTag, "show sticky=$stickyMenu t=${SystemClock.elapsedRealtime()} ms")
+    }
   }
 
   fun hideControls() {
     controlsVisible = false
     menuOpen = false
     previewPositionMs = null
+    controlsShownAtMs = 0L
+    if (DiagControlLogs) {
+      Log.i(DiagControlLogTag, "hide t=${SystemClock.elapsedRealtime()} ms")
+    }
   }
 
   fun commitPreviewSeek() {
@@ -233,6 +246,7 @@ private fun FeaturedInlineFeed(
     player.seekTo(preview.coerceAtLeast(0L))
     player.play()
     danmakuSyncToken += 1
+    controlsShownAtMs = SystemClock.elapsedRealtime()
     controlsTick += 1
   }
 
@@ -278,8 +292,16 @@ private fun FeaturedInlineFeed(
     if (!controlsVisible || menuOpen || previewPositionMs != null) {
       return@LaunchedEffect
     }
-    delay(BiliMotion.PlayerControlsAutoHideMs)
+    if (DiagControlLogs) {
+      Log.i(DiagControlLogTag, "timer start tick=$controlsTick t=${SystemClock.elapsedRealtime()} ms")
+    }
+    val remainingMs = (controlsShownAtMs + BiliMotion.PlayerControlsAutoHideMs - SystemClock.elapsedRealtime())
+      .coerceIn(0L, BiliMotion.PlayerControlsAutoHideMs)
+    delay(remainingMs)
     controlsVisible = false
+    if (DiagControlLogs) {
+      Log.i(DiagControlLogTag, "autohide t=${SystemClock.elapsedRealtime()} ms")
+    }
   }
 
   // 拖动后 1200ms 自动提交（BiliMotion.PlayerSeekPreviewAutoCommitMs）。
@@ -604,3 +626,10 @@ private fun formatFeaturedTime(positionMs: Long): String {
 private const val FeaturedLoadMoreFocusThreshold = 2
 private const val FeaturedSeekStepMs = 10_000L
 private const val MetaSeparator = "  ·  "
+
+/**
+ * 控件层时间戳诊断：只在 logcat 打 show/hide 时间，用于核对 4000ms 自动隐藏与 Menu 钉住，
+ * 不改任何可见行为；排查完可置 false。
+ */
+private const val DiagControlLogs = true
+private const val DiagControlLogTag = "FeaturedControlsDiag"
