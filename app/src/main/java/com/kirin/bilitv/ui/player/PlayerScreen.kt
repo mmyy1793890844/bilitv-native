@@ -133,6 +133,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -568,15 +569,40 @@ fun PlayerScreen(
     }
     cancelPlaybackExitConfirmToast()
     cancelPendingCompletionAction()
+    // vc147 问题1：退出播放不能被「进度上报」的网络请求卡住。
+    // 原来在退出协程里先 await saveAndReportProgressNow()，PGC 剧集上报一慢就整页黑屏数秒，
+    // 看起来就是「返回键退不出来、只能 force-stop」。现在先取走位置/时长，退出动画立即执行，
+    // 上报改为退出之后再补（不影响返回与回焦点）。
+    val readyInfo = (playerState as? PlayerScreenState.Ready)?.info
+    val exitPositionMs = player.currentPosition.takeIf { it >= 0L } ?: 0L
+    val exitDurationMs = player.duration.takeIf { it != C.TIME_UNSET }
+      ?: playbackDurationState.longValue
     playerExitJob = coroutineScope.launch {
-      saveAndReportProgressNow()
+      // 抓退出帧只等最多 ExitFrameTimeoutMs，拿不到就退化成无帧退出（避免再把页面挂住）。
       val exitFrame = if (captureExitFrame) {
-        playerView.capturePlaybackSurfaceFrame()
+        withTimeoutOrNull(ExitFrameTimeoutMs) { playerView.capturePlaybackSurfaceFrame() }
       } else {
         null
       }
       onExitFrameReady(exitFrame)
       onFinished()
+      if (readyInfo != null) {
+        launch {
+          runCatching {
+            playbackRepository.saveProgress(
+              bvid = readyInfo.bvid,
+              cid = readyInfo.cid,
+              positionMs = exitPositionMs,
+              durationMs = exitDurationMs,
+            )
+            playbackRepository.reportProgress(
+              bvid = readyInfo.bvid,
+              cid = readyInfo.cid,
+              progressSeconds = (exitPositionMs / 1000L).toInt(),
+            )
+          }
+        }
+      }
     }
   }
 
@@ -2372,6 +2398,7 @@ private const val TouchEdgeBackCommitRatio = 0.625f
 private const val OnlineCountRefreshMs = 60_000L
 private const val HiddenProgressPollMs = 1_000L
 private const val ExitConfirmWindowMs = 3_000L
+private const val ExitFrameTimeoutMs = 350L
 private const val CompletedProgressSeconds = -1
 private const val CompletionActionDelayMs = 3_000L
 private const val PlayerWakeLockTimeoutMs = 10 * 60 * 1000L

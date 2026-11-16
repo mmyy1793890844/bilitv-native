@@ -277,9 +277,8 @@ fun BiliTvApp(
   var dynamicManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var historyManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var lastAppExitBackPressMs by remember { mutableStateOf(0L) }
-  // P0：精选页返回计数（间隔 <2s 累加，第 3 次退出）与设置页返回目标（进入设置前的页面）。
-  // vc146 Bug3：精选页返回分层——第 1 次退出播放（留在精选页）、第 2 次回主页（推荐）、第 3 次退出 APP。
-  var featuredPlaybackExited by remember { mutableStateOf(false) }
+  // P0：设置页返回目标（进入设置前的页面）。
+  // vc147 问题4：精选页第 1 次返回直接退出沉浸播放并回主页，播放键只用来暂停+收控件。
   var featuredStopPlaybackKey by remember { mutableIntStateOf(0) }
   var lastNonSettingsDestination by remember { mutableStateOf(AppDestination.Recommend) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
@@ -290,10 +289,7 @@ fun BiliTvApp(
     if (!accountSelected && selectedDestination != AppDestination.Settings) {
       lastNonSettingsDestination = selectedDestination
     }
-    // 离开精选页即复位播放退出标记，下次进精选第 1 次返回仍是「退出播放」。
-    if (selectedDestination != AppDestination.Featured) {
-      featuredPlaybackExited = false
-    }
+    // vc147 问题4：离开精选页无需复位状态，返回行为改为一次即回主页。
   }
 
   LaunchedEffect(performancePolicy.imageMemoryCacheEnabled) {
@@ -459,6 +455,7 @@ fun BiliTvApp(
       forceStartPosition = forceStartPosition,
       historyPage = historyPage,
       advanceToNextHistoryEpisode = advanceToNextEpisode,
+      singleBackExit = singleBackExit,
     )
   }
 
@@ -803,21 +800,16 @@ fun BiliTvApp(
           dismissFeaturedSidebar()
           return true
         }
-        // vc146 Bug3：精选页返回分层改造——
-        //   第 1 次：退出播放（暂停并收起控件，留在精选页）；
-        //   第 2 次：回主页（推荐），并把退出确认计时起点放到这一次，
-        //            这样第 3 次按返回就走「再按一次返回键退出APP」的既有判定，不会多按一次；
-        //   进入精选后回到播放态前不会再重复第 1 步。
+        // vc147 问题4：精选页返回改回「一次返回就退出沉浸播放、回原页面」。
+        //   第 1 次：暂停 + 收控件 + 停当前帧（featuredStopPlaybackKey），并立即回主页（推荐），
+        //            同时开始退出确认计时、弹「再按一次返回键退出APP」；
+        //   第 2 次：走下面的全局退出确认判定，正常退出 APP。
+        //   之前把第 1 下只用来暂停、第 2 下才回页面，导致用户按第一下完全没反馈（画面还在放、弹幕还在滚）。
         if (!accountSelected && selectedDestination == AppDestination.Featured) {
-          cancelAppExitConfirmToast()
-          if (!featuredPlaybackExited) {
-            featuredPlaybackExited = true
-            featuredStopPlaybackKey += 1
-            return true
-          }
-          featuredPlaybackExited = false
+          featuredStopPlaybackKey += 1
           selectDestination(AppDestination.Recommend)
           lastAppExitBackPressMs = now
+          cancelAppExitConfirmToast()
           showAppExitConfirmToast()
           return true
         }
@@ -1139,7 +1131,8 @@ fun BiliTvApp(
               playbackQualityPreference = settings.playbackQualityPreference,
               seekPreviewSpritesEnabled = settings.seekPreviewSpritesEnabled,
               airJumpAssistantEnabled = settings.airJumpAssistantEnabled,
-              confirmPlaybackExit = settings.confirmPlaybackExit,
+              confirmPlaybackExit = settings.confirmPlaybackExit &&
+                !displayedPlaybackRequest.singleBackExit,
               autoPlayNextEpisode = settings.autoPlayNextEpisode,
               autoPlayRelatedVideo = settings.autoPlayRelatedVideo,
               autoReturnHomeOnCompletion = settings.autoReturnHomeOnCompletion,

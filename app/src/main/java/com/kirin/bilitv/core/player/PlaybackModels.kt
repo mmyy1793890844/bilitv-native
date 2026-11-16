@@ -16,6 +16,8 @@ data class PlaybackRequest(
   val forceStartPosition: Boolean = false,
   val historyPage: Int = 0,
   val advanceToNextHistoryEpisode: Boolean = false,
+  // vc147 问题1：来自 PGC 模块的播放，返回键一次即退出（不弹「再按一次」确认）。
+  val singleBackExit: Boolean = false,
 ) : java.io.Serializable
 
 data class PlaybackInfo(

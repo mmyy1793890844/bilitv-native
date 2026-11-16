@@ -20,6 +20,8 @@ data class VideoSummary(
   val historyVideos: Int = 0,
   val isLive: Boolean = false,
   val liveArea: String = "",
+  // vc147 问题1：PGC 模块（动漫/影视）打开的视频一次返回即退出播放并回该行原卡片。
+  val singleBackExit: Boolean = false,
 )
 
 const val ProgressUnset = -1

@@ -130,7 +130,7 @@ internal class PgcHomeViewModel(
     item.video?.let { return it }
     val season = item.season ?: return null
     if (season.seasonType == ShortPlaySeasonType) {
-      return repository.getShortPlayVideo(season.link)
+      return repository.getShortPlayVideo(season.link)?.copy(singleBackExit = true)
     }
     val episode = repository.getFirstEpisode(season.seasonId) ?: return null
     return VideoSummary(
@@ -146,6 +146,8 @@ internal class PgcHomeViewModel(
       pubdate = 0L,
       badge = "",
       cid = episode.cid,
+      // vc147 问题1：PGC 剧集返回键一次即退出播放，回到该行原卡片。
+      singleBackExit = true,
     )
   }
 

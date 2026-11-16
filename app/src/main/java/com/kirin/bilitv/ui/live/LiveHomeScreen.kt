@@ -191,17 +191,22 @@ internal fun LiveHomeScreen(
     }
   }
 
-  // vc146 Bug2：上下切块时跳过空块（关注/推荐可能因为未登录或没数据是 0 格），
-  // 否则焦点会落在一块没有卡片的空白上，看起来就是「焦点框不动」。
+  // vc147 问题2：上移必须「一次一块」，不再按 cellCount 跳过整块。
+  //   vc146 的 while 循环会在「推荐主播」暂时 0 格（还在加载/未登录）时直接跳过它落到「关注主播」，
+  //   用户看到的就是分类 → 关注，中间那块被吃掉；另外分类详情态按上也没有先退回网格的分支。
   fun moveBlock(direction: Int): Boolean {
+    // 分类详情态：上键先退回分类网格，仍然停在「分类」这一块，不跨块。
+    if (direction < 0 && areaDetail) {
+      viewModel.closeArea()
+      areaIndex = 0
+      scrollBlockIntoView(BlockAreas)
+      return true
+    }
     if (direction < 0 && selectedBlock == BlockFollowing) {
       onBackToHeader()
       return true
     }
-    var target = selectedBlock + direction
-    while (target in BlockFollowing..BlockAreas && cellCount(target) <= 0) {
-      target += direction
-    }
+    val target = selectedBlock + direction
     if (target < BlockFollowing) {
       onBackToHeader()
       return true
@@ -212,6 +217,13 @@ internal fun LiveHomeScreen(
       return true
     }
     selectedBlock = target
+    // 落块后把该块索引夹到合法范围，保证焦点环一定画得出来（空块由标题焦点框兜底）。
+    val count = cellCount(target)
+    if (count > 0) {
+      setIndexOf(target, indexOf(target).coerceIn(0, count - 1))
+    } else {
+      setIndexOf(target, 0)
+    }
     val listState = when (target) {
       BlockFollowing -> followingListState
       BlockRecommend -> recommendListState
@@ -221,7 +233,7 @@ internal fun LiveHomeScreen(
     if (DiagLiveHomeLogs) {
       android.util.Log.i(
         DiagLiveHomeTag,
-        "moveBlock dir=$direction from=$selectedBlock target=$target tops=${blockTops.joinToString(",")} max=${pageScrollState.maxValue}",
+        "moveBlock dir=$direction from=$selectedBlock target=$target tops=${blockTops.joinToString(",")} heights=${blockHeights.joinToString(",")} counts=${cellCount(0)},${cellCount(1)},${cellCount(2)} cur=${pageScrollState.value} max=${pageScrollState.maxValue} vp=$viewportHeightPx focused=$pageFocused",
       )
     }
     // vc146 Bug2：直接按测得的块位置算滚动目标，滚完再把当前卡片的行做一次兜底校准。
@@ -424,6 +436,7 @@ internal fun LiveHomeScreen(
           rooms = followingRooms,
           selectedIndex = if (pageFocused && selectedBlock == BlockFollowing) followingIndex else -1,
           listState = followingListState,
+          titleSelected = pageFocused && selectedBlock == BlockFollowing && followingRooms.isEmpty(),
         )
       }
       Box(
@@ -443,6 +456,7 @@ internal fun LiveHomeScreen(
           rooms = recommendRooms,
           selectedIndex = if (pageFocused && selectedBlock == BlockRecommend) recommendIndex else -1,
           listState = recommendListState,
+          titleSelected = pageFocused && selectedBlock == BlockRecommend && recommendRooms.isEmpty(),
         )
       }
       Box(
@@ -484,10 +498,11 @@ private fun LiveRoomsBlock(
   rooms: List<LiveRoomSummary>,
   selectedIndex: Int,
   listState: LazyListState,
+  titleSelected: Boolean = false,
 ) {
   val cardHeight = BiliSizing.VideoCardWidth * CoverAspect + BiliSizing.VideoTextHeight
   Column(modifier = Modifier.fillMaxWidth()) {
-    LiveBlockHeader(title = title)
+    LiveBlockHeader(title = title, selected = titleSelected)
     Spacer(modifier = Modifier.height(BiliSpacing.Xs))
     Box(
       modifier = Modifier
@@ -614,10 +629,22 @@ private fun LiveAreasBlock(
 }
 
 @Composable
-private fun LiveBlockHeader(title: String) {
+private fun LiveBlockHeader(title: String, selected: Boolean = false) {
+  val homeColors = LocalHomeColors.current
   Text(
     text = title,
-    color = LocalHomeColors.current.textSecondary,
+    // vc147 问题2：块内没有卡片（加载中/空）时把焦点画在块标题上，保证「焦点一定看得见」。
+    modifier = if (selected) {
+      Modifier
+        .border(
+          BorderStroke(BiliFocus.BorderWidth, homeColors.accent),
+          RoundedCornerShape(BiliRadius.Pill),
+        )
+        .padding(horizontal = BiliSpacing.Xs, vertical = BiliSpacing.Xxs)
+    } else {
+      Modifier
+    },
+    color = if (selected) homeColors.accent else homeColors.textSecondary,
     fontSize = BiliTypography.SectionTitle,
     fontWeight = FontWeight.Bold,
     maxLines = 1,

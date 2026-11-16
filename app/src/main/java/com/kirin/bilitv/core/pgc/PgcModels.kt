@@ -57,7 +57,10 @@ internal enum class PgcRowType(
 
 internal val HomeSection.pgcRows: List<PgcRowType>?
   get() = when (this) {
-    HomeSection.Anime -> listOf(PgcRowType.Anime, PgcRowType.Guochuang, PgcRowType.Manju, PgcRowType.ShortPlay)
+    // vc147 问题3：搜索接口的「漫剧」结果全是真人竖屏短剧（与下面 ShortPlay 行重复），
+    // 且没有可用的漫画/动态漫数据源（PGC 无该 season_type、keyword=动态漫 被风控返回 v_voucher）。
+    // 按验收要求「做不到就隐藏该行、不留空行」——这里直接不放 Manju 行，动漫页回到三行。
+    HomeSection.Anime -> listOf(PgcRowType.Anime, PgcRowType.Guochuang, PgcRowType.ShortPlay)
     HomeSection.Movie -> listOf(PgcRowType.Movie, PgcRowType.Tv, PgcRowType.Documentary, PgcRowType.Variety)
     else -> null
   }
