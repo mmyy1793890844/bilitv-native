@@ -50,5 +50,11 @@ object BiliApiEndpoints {
   // 直播弹幕 token/长连接地址（需 wbi 签名，匿名直连返回 -352）。
   const val LiveDanmuInfo = "$LiveBase/xlive/web-room/v1/index/getDanmuInfo"
 
+  // ---- PGC 动漫/影视模块（T-20261116-F7 vc146）----
+  // 索引列表与季详情均匿名可访问（code=0 实测，见 47 号报告）；短剧索引里 season_id 不是
+  // pgc 季，详情接口返回 -404，播放改走 link 里的 av -> x/web-interface/view。
+  const val PgcSeasonIndex = "$ApiBase/pgc/season/index/result"
+  const val PgcSeasonDetail = "$ApiBase/pgc/view/web/season"
+
   fun legacyDanmaku(cid: Long): String = "$CommentBase/$cid.xml"
 }

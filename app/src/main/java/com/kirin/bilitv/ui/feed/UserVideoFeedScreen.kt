@@ -14,8 +14,9 @@ import com.kirin.bilitv.R
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.common.VideoGridSkeleton
-import com.kirin.bilitv.ui.home.AdaptiveVideoGrid
+import com.kirin.bilitv.ui.home.HomeVideoGridLite
 import com.kirin.bilitv.ui.home.VideoCardMode
+import com.kirin.bilitv.ui.theme.BiliSizing
 
 @Stable
 internal class UserFeedFocusState {
@@ -211,7 +212,7 @@ private fun UserFeedGrid(
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
 ) {
-  AdaptiveVideoGrid(
+  HomeVideoGridLite(
     videos = videos,
     cardMode = cardMode,
     firstItemFocusRequester = firstItemFocusRequester,
@@ -224,6 +225,11 @@ private fun UserFeedGrid(
     onMoveLeftToNav = onMoveLeftToNav,
     onVideoSelected = onVideoSelected,
     keyFactory = { index, video -> video.userFeedKey(index) },
+    // vc146 Bug4：历史页与主页共用同一套焦点样式和边距 token
+    // （HomeVideoGridLite + HomeVideoGridTopPadding/TopBleed），焦点环位置与主页对齐。
+    topPadding = BiliSizing.HomeVideoGridTopPadding + BiliSizing.HomeVideoGridTopBleed,
+    topBleed = BiliSizing.HomeVideoGridTopBleed,
+    horizontalPadding = BiliSizing.VideoGridHorizontalPadding,
   )
 }
 

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.network.VideoRepository
+import com.kirin.bilitv.core.pgc.isPgcModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,6 +115,8 @@ internal class RecommendViewModel(
   fun loadNextPage(section: HomeSection) {
     // 直播分区由直播页承载，没有分页概念。
     if (section.isLive) return
+    // vc146：动漫/影视由 PGC 模块页自己取数，不再走首页 UGC 分页。
+    if (section.isPgcModule) return
     val current = _viewState.value
     if (!section.isVisible(current)) return
 
@@ -183,6 +186,16 @@ internal class RecommendViewModel(
 
     // 直播分区不走向点播分区接口：直接落 Empty，内容由直播页自己加载。
     if (section.isLive) {
+      val current = _viewState.value
+      _viewState.value = current.copy(
+        loadedSectionKeys = current.loadedSectionKeys + section.key,
+        sectionStates = current.sectionStates + (section.key to RecommendState.Empty),
+      )
+      return
+    }
+
+    // vc146：动漫/影视由 PGC 模块页承载，这里只登记「已加载」，不发 newlist 请求。
+    if (section.isPgcModule) {
       val current = _viewState.value
       _viewState.value = current.copy(
         loadedSectionKeys = current.loadedSectionKeys + section.key,

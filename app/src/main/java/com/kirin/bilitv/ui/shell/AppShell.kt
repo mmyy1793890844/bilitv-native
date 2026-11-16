@@ -94,6 +94,7 @@ import com.kirin.bilitv.ui.feed.UserFeedFocusState
 import com.kirin.bilitv.ui.featured.FeaturedFocusState
 import com.kirin.bilitv.ui.featured.FeaturedScreen
 import com.kirin.bilitv.ui.featured.FeaturedViewModel
+import com.kirin.bilitv.ui.home.PgcHomeViewModel
 import com.kirin.bilitv.ui.home.RecommendFocusState
 import com.kirin.bilitv.ui.home.RecommendScreen
 import com.kirin.bilitv.ui.home.RecommendViewModel
@@ -137,8 +138,6 @@ import okhttp3.OkHttpClient
 private const val PlaybackFocusRestoreRetryCount = 8
 private const val ExitConfirmWindowMs = 3_000L
 // P0：精选页连续返回第 3 次（间隔 <2s）直接退出应用。
-private const val FeaturedBackExitCount = 3
-private const val FeaturedBackExitWindowMs = 2_000L
 
 // F5：精选页侧栏自动收起。日志只在测量包打开（最终包 false），不产生常驻开销。
 private const val DiagSidebarLogTag = "FeaturedSidebarDiag"
@@ -236,6 +235,15 @@ fun BiliTvApp(
       LiveHomeViewModel.factory(liveRepository)
     },
   )
+  // vc146：动漫/影视 PGC 模块（索引 3/4 行 + 详情取第 1 集）。
+  val pgcRepository = remember(context) {
+    (context.applicationContext as BiliTvApplication).appContainer.pgcRepository
+  }
+  val pgcHomeViewModel: PgcHomeViewModel = viewModel(
+    factory = remember(pgcRepository) {
+      PgcHomeViewModel.factory(pgcRepository)
+    },
+  )
   val playbackSessionViewModel: PlaybackSessionViewModel = viewModel(
     factory = PlaybackSessionViewModel.Factory,
   )
@@ -270,8 +278,9 @@ fun BiliTvApp(
   var historyManualRefreshKey by rememberSaveable { mutableStateOf(0) }
   var lastAppExitBackPressMs by remember { mutableStateOf(0L) }
   // P0：精选页返回计数（间隔 <2s 累加，第 3 次退出）与设置页返回目标（进入设置前的页面）。
-  var featuredBackPressCount by remember { mutableStateOf(0) }
-  var lastFeaturedBackPressMs by remember { mutableStateOf(0L) }
+  // vc146 Bug3：精选页返回分层——第 1 次退出播放（留在精选页）、第 2 次回主页（推荐）、第 3 次退出 APP。
+  var featuredPlaybackExited by remember { mutableStateOf(false) }
+  var featuredStopPlaybackKey by remember { mutableIntStateOf(0) }
   var lastNonSettingsDestination by remember { mutableStateOf(AppDestination.Recommend) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
@@ -281,10 +290,9 @@ fun BiliTvApp(
     if (!accountSelected && selectedDestination != AppDestination.Settings) {
       lastNonSettingsDestination = selectedDestination
     }
-    // 离开精选页即重置三连返回计数，避免在其它页面切换后把旧计数带回精选。
+    // 离开精选页即复位播放退出标记，下次进精选第 1 次返回仍是「退出播放」。
     if (selectedDestination != AppDestination.Featured) {
-      featuredBackPressCount = 0
-      lastFeaturedBackPressMs = 0L
+      featuredPlaybackExited = false
     }
   }
 
@@ -735,36 +743,19 @@ fun BiliTvApp(
       }
     }
 
-    // P0：精选页 3 连退。挂在播放/首页两态的共同父节点上，播放中、侧栏浮出时都能计数，
-    // 前两次放行给内层（播放器确认/侧栏收起），第 3 次直接 finish() 退出应用。
-    fun handleFeaturedTripleBack(): Boolean {
-      if (accountSelected || selectedDestination != AppDestination.Featured) {
-        return false
-      }
-      val now = SystemClock.elapsedRealtime()
-      featuredBackPressCount = if (now - lastFeaturedBackPressMs <= FeaturedBackExitWindowMs) {
-        featuredBackPressCount + 1
-      } else {
-        1
-      }
-      lastFeaturedBackPressMs = now
-      if (featuredBackPressCount >= FeaturedBackExitCount) {
-        featuredBackPressCount = 0
-        lastFeaturedBackPressMs = 0L
-        cancelAppExitConfirmToast()
-        context.findActivity()?.finish()
-        return true
-      }
-      return false
-    }
+    // vc146 Bug3：精选页不再有独立的 3 连退计数（旧 handleFeaturedTripleBack 已删除），
+    // 返回语义统一由下面 handleShellBack 的 Featured 分层处理：
+    //   第 1 次 = 退出播放（暂停并收起控件，留在精选页）
+    //   第 2 次 = 回主页（推荐 destination，并记录一次退出确认）
+    //   第 3 次 = 在主页命中「再按一次退出」窗口，直接 finish
 
     Box(
       modifier = Modifier
         .fillMaxSize()
         .onPreviewKeyEvent { event ->
-          if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
-            handleFeaturedTripleBack()
-          } else if (
+          // vc146 Bug3：返回键只走内层 handleShellBack 一套逻辑（精选分层：退出播放→回主页→再按一次退出），
+          // 这里不再另起 3 连退计数，避免两套返回计数互相打架。
+          if (
             event.type == KeyEventType.KeyDown &&
             event.key == Key.DirectionLeft &&
             selectedDestination == AppDestination.Settings
@@ -812,15 +803,26 @@ fun BiliTvApp(
           dismissFeaturedSidebar()
           return true
         }
-        // P0：精选页返回计数由根层 handleFeaturedTripleBack 统一管理，这里只做提示，不再自增计数。
+        // vc146 Bug3：精选页返回分层改造——
+        //   第 1 次：退出播放（暂停并收起控件，留在精选页）；
+        //   第 2 次：回主页（推荐），并把退出确认计时起点放到这一次，
+        //            这样第 3 次按返回就走「再按一次返回键退出APP」的既有判定，不会多按一次；
+        //   进入精选后回到播放态前不会再重复第 1 步。
         if (!accountSelected && selectedDestination == AppDestination.Featured) {
+          cancelAppExitConfirmToast()
+          if (!featuredPlaybackExited) {
+            featuredPlaybackExited = true
+            featuredStopPlaybackKey += 1
+            return true
+          }
+          featuredPlaybackExited = false
+          selectDestination(AppDestination.Recommend)
+          lastAppExitBackPressMs = now
           showAppExitConfirmToast()
           return true
         }
         // P0：设置页按返回 = 回上一级页面（进入设置前的页面），不困死在设置页。
         if (!accountSelected && selectedDestination == AppDestination.Settings) {
-          featuredBackPressCount = 0
-          lastFeaturedBackPressMs = 0L
           cancelAppExitConfirmToast()
           selectDestination(lastNonSettingsDestination)
           return true
@@ -926,6 +928,7 @@ fun BiliTvApp(
                     startPlaybackFromCard(video)
                   },
                   liveViewModel = liveHomeViewModel,
+                  pgcViewModel = pgcHomeViewModel,
                   onLiveRoomSelected = ::startLiveRoom,
                 )
                 AppDestination.Featured -> FeaturedScreen(
@@ -947,6 +950,7 @@ fun BiliTvApp(
                   sidebarRevealed = featuredSidebarRevealed,
                   onCollapseSidebar = ::dismissFeaturedSidebar,
                   contentFocusRequestKey = featuredContentFocusKey,
+                  stopPlaybackKey = featuredStopPlaybackKey,
                 )
                 AppDestination.Search -> SearchScreen(
                   viewModel = searchViewModel,

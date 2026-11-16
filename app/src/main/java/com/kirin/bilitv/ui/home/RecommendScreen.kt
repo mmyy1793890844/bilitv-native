@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.model.VideoSummary
+import com.kirin.bilitv.core.pgc.isPgcModule
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.common.VideoGridSkeleton
 import com.kirin.bilitv.ui.live.LiveHomeScreen
@@ -91,6 +92,7 @@ internal fun RecommendScreen(
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
   liveViewModel: LiveHomeViewModel,
+  pgcViewModel: PgcHomeViewModel,
   onLiveRoomSelected: (Long) -> Unit,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
@@ -146,18 +148,20 @@ internal fun RecommendScreen(
         resetFocusAndSelectSection(section = section, forceRefresh = true)
       },
       onSectionFocused = { section ->
+        // vc146 Bug1：顶部栏统一「移动即跟随」——左右焦点一旦落到某个分区，
+        // 选中态与内容都跟着走；是否真正发请求只由「是否加载过」决定，
+        // 不再分左右两条路径（旧逻辑只在未加载/开了自动确认时才跟随，左移因此失联）。
         viewModel.previewSection(section)
         val sectionLoaded = section.key in viewState.loadedSectionKeys
-        val shouldLoad = autoRefreshOnSwitch || !sectionLoaded
-        if (shouldLoad) {
-          resetFocusAndSelectSection(
-            section = section,
-            forceRefresh = autoRefreshOnSwitch && sectionLoaded,
-          )
-        } else if (autoConfirmOnFocus) {
+        val liveActiveKey = viewModel.viewState.value.activeSectionKey
+        if (section.key != liveActiveKey) {
+          // 只有真的换分区才清空网格焦点，焦点在同一标签内停留/回到当前标签时不动内容区焦点。
           focusState.reset()
-          viewModel.activateSection(section)
         }
+        viewModel.selectSection(
+          section = section,
+          forceRefresh = autoRefreshOnSwitch && sectionLoaded,
+        )
       },
     )
     Box(
@@ -176,6 +180,21 @@ internal fun RecommendScreen(
           },
           enterDownTick = liveEnterDownTick,
           onEnterDownHandled = { liveEnterDownTick = 0 },
+        )
+        // vc146：动漫 / 影视改为 PGC 横滑海报模块，原 newlist UGC 网格不再走这两个分区。
+        activeSection.isPgcModule -> PgcSectionScreen(
+          section = activeSection,
+          viewModel = pgcViewModel,
+          contentFocusRequester = firstItemFocusRequester,
+          restoreFocusRequestKey = restoreFocusRequestKey,
+          onRestoreFocusHandled = onRestoreFocusHandled,
+          requestInitialFocus = requestInitialFocus,
+          onInitialFocusRequested = onInitialFocusRequested,
+          onMoveLeftToNav = onMoveLeftToNav,
+          onBackToHeader = {
+            runCatching { selectedSectionFocusRequester.requestFocus() }.isSuccess
+          },
+          onVideoSelected = onVideoSelected,
         )
         else -> when (val currentState = state) {
         RecommendState.Loading -> VideoGridSkeleton()
@@ -239,6 +258,25 @@ private fun RecommendHeader(
   val performancePolicy = LocalBiliPerformancePolicy.current
   val capsuleShape = RoundedCornerShape(BiliRadius.Pill)
   val liquidGlassEnabled = performancePolicy.cinematicVisualEffectsEnabled && performancePolicy.liquidGlassCardsEnabled
+  // vc146 Bug1：顶部栏改成索引驱动的左右移动，左右两条路径共用同一套逻辑。
+  // 旧实现依赖 Compose 的几何 focus search + 每个 Tab 上的两个焦点节点（focusable + clickable），
+  // 左移会落回同一个 Tab 的内层节点、onFocusChanged 不触发，于是只有右移会跟随。
+  var focusedTabIndex by remember(sections) {
+    mutableIntStateOf(sections.indexOf(selectedSection).coerceAtLeast(0))
+  }
+  val tabFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+  fun requesterFor(section: HomeSection): FocusRequester =
+    tabFocusRequesters.getOrPut(section.key) { FocusRequester() }
+
+  fun focusTabAt(index: Int): Boolean {
+    val target = sections.getOrNull(index) ?: return false
+    focusedTabIndex = index
+    val requested = runCatching { requesterFor(target).requestFocus() }.isSuccess
+    // 焦点请求失败时仍要让选中态跟随，避免再次出现「按了键但没反应」。
+    if (!requested) onSectionFocused(target)
+    return true
+  }
+
   BoxWithConstraints(
     modifier = Modifier
       .fillMaxWidth()
@@ -246,12 +284,16 @@ private fun RecommendHeader(
       // vc143：直播页是单容器接管的焦点模型（不是可遍历的网格），
       // 从顶部栏按「下」必须显式把焦点送进内容区，否则 D-pad 会停在顶部栏。
       .onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown) {
-          false
-        } else if (event.key == Key.DirectionDown) {
-          onDirectionDown()
-        } else {
-          false
+        when {
+          event.type != KeyEventType.KeyDown -> false
+          event.key == Key.DirectionDown -> onDirectionDown()
+          event.key == Key.DirectionLeft -> {
+            if (focusedTabIndex <= 0) onMoveLeftToNav() else focusTabAt(focusedTabIndex - 1)
+          }
+          event.key == Key.DirectionRight -> {
+            if (focusedTabIndex >= sections.lastIndex) true else focusTabAt(focusedTabIndex + 1)
+          }
+          else -> false
         }
       },
     contentAlignment = Alignment.Center,
@@ -287,20 +329,21 @@ private fun RecommendHeader(
         HomeSectionTab(
           section = section,
           selected = section == selectedSection,
-          autoConfirmOnFocus = autoConfirmOnFocus || !isSectionLoaded(section),
-          modifier = if (section == selectedSection) {
-            Modifier.focusRequester(selectedSectionFocusRequester)
-          } else {
-            Modifier
-          },
-          onMoveLeftToNav = if (index == 0) onMoveLeftToNav else null,
+          modifier = Modifier
+            .focusRequester(requesterFor(section))
+            .then(
+              if (section == selectedSection) {
+                Modifier.focusRequester(selectedSectionFocusRequester)
+              } else {
+                Modifier
+              }
+            ),
           onClick = {
             onSectionSelected(section)
           },
           onFocused = {
-            if (autoConfirmOnFocus || shouldAutoRefreshOnFocus || !isSectionLoaded(section)) {
-              onSectionFocused(section)
-            }
+            focusedTabIndex = index
+            onSectionFocused(section)
           },
         )
       }
@@ -312,9 +355,7 @@ private fun RecommendHeader(
 private fun HomeSectionTab(
   section: HomeSection,
   selected: Boolean,
-  autoConfirmOnFocus: Boolean,
   modifier: Modifier = Modifier,
-  onMoveLeftToNav: (() -> Boolean)?,
   onClick: () -> Unit,
   onFocused: () -> Unit,
 ) {
@@ -372,15 +413,14 @@ private fun HomeSectionTab(
       .border(BorderStroke(borderWidth, borderColor), shape)
       .onFocusChanged { focusState ->
         focused = focusState.isFocused
-        if (focusState.isFocused && autoConfirmOnFocus && !selected) {
+        // vc146 Bug1：焦点落在分区标签就跟随（不再用 autoConfirm 门槛区分左右）；
+        // 是否改变内容由上层按「当前活动分区」判断，同一标签重复聚焦是幂等的。
+        if (focusState.isFocused) {
           onFocused()
         }
       }
       .onPreviewKeyEvent { event ->
         when {
-          event.type == KeyEventType.KeyDown &&
-            event.key == Key.DirectionLeft &&
-            onMoveLeftToNav != null -> onMoveLeftToNav()
           event.type == KeyEventType.KeyUp && event.key.isConfirmKey() -> {
             onClick()
             true
@@ -388,7 +428,8 @@ private fun HomeSectionTab(
           else -> false
         }
       }
-      .focusable(interactionSource = interactionSource)
+      // vc146 Bug1：去掉重复的 focusable 节点，标签只保留 clickable 内部这一个焦点目标，
+      // 让 onFocusChanged 能稳定拿到「这一项被聚焦」，左右移动不再落到隐形内层节点。
       .clickable(
         interactionSource = interactionSource,
         indication = null,

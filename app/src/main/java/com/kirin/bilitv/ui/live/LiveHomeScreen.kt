@@ -19,8 +19,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -37,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -45,8 +44,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -131,8 +132,33 @@ internal fun LiveHomeScreen(
   // 三块竖着排，一屏放不下：整页一个滚动容器，切块时把目标块滚进视野。
   val pageScrollState = rememberScrollState()
   val blockTops = remember { IntArray(3) }
-  // vc144：切块时用「把它滚进视野」代替手算像素位置（页面高度会随数据回来而变）。
-  val blockBringIntoView = remember { List(3) { BringIntoViewRequester() } }
+  val blockHeights = remember { IntArray(3) }
+  // vc146 Bug2：焦点环必须跟着「真实焦点」走——焦点被顶部栏/侧栏拿走时不能再留着上一块的环，
+  // 否则看起来像「焦点框不动」。
+  var pageFocused by remember { mutableStateOf(false) }
+  var viewportHeightPx by remember { mutableIntStateOf(0) }
+  val density = LocalDensity.current
+  val pageVerticalPaddingPx = with(density) { BiliSpacing.Sm.toPx() }
+
+  /**
+   * vc146 Bug2：把目标块按「最小移动」滚进视野，并保证顶/底都不把焦点挡在屏幕外。
+   * 旧实现用 BringIntoViewRequester 只保证「块的外框进入视野」，块高度大于视口时
+   * 卡片行仍可能在屏幕外，于是出现「焦点移了、画面没跟上」。
+   */
+  fun scrollBlockIntoView(block: Int) {
+    val top = blockTops[block].toFloat()
+    val height = blockHeights[block].toFloat()
+    val viewport = viewportHeightPx.toFloat()
+    if (viewport <= 0f) return
+    val current = pageScrollState.value.toFloat()
+    val lower = top - pageVerticalPaddingPx
+    val upper = top + height + pageVerticalPaddingPx - viewport
+    val desired = if (lower > upper) lower else current.coerceIn(lower, upper)
+    val clamped = desired.coerceIn(0f, pageScrollState.maxValue.toFloat())
+    if (clamped != current) {
+      scope.launch { pageScrollState.animateScrollTo(clamped.toInt()) }
+    }
+  }
 
   fun cellCount(block: Int): Int = when (block) {
     BlockFollowing -> followingRooms.size
@@ -165,16 +191,24 @@ internal fun LiveHomeScreen(
     }
   }
 
-  // vc144：三块恒在，不再按「有没有卡片」过滤。  // 之前一进页面数据还没回来，推荐块被滤掉，clamp 把选中块顶到最下面的「分类」，
-  // 于是第一下按键等于已经到了最后一块，画面一点不动（监工实测的就是这个现象）。
+  // vc146 Bug2：上下切块时跳过空块（关注/推荐可能因为未登录或没数据是 0 格），
+  // 否则焦点会落在一块没有卡片的空白上，看起来就是「焦点框不动」。
   fun moveBlock(direction: Int): Boolean {
-    val current = selectedBlock
-    val target = current + direction
-    if (target < BlockFollowing || target > BlockAreas) {
-      // 已经在最上面一块再按上 = 回顶部栏；最下面一块按下则原地不动。
-      if (direction < 0) {
-        onBackToHeader()
-      }
+    if (direction < 0 && selectedBlock == BlockFollowing) {
+      onBackToHeader()
+      return true
+    }
+    var target = selectedBlock + direction
+    while (target in BlockFollowing..BlockAreas && cellCount(target) <= 0) {
+      target += direction
+    }
+    if (target < BlockFollowing) {
+      onBackToHeader()
+      return true
+    }
+    if (target > BlockAreas) {
+      // 已经在最下面一块再按下：原地不动，但保证当前块完整可见。
+      scrollBlockIntoView(selectedBlock)
       return true
     }
     selectedBlock = target
@@ -187,11 +221,15 @@ internal fun LiveHomeScreen(
     if (DiagLiveHomeLogs) {
       android.util.Log.i(
         DiagLiveHomeTag,
-        "moveBlock dir=$direction from=$current target=$target tops=${blockTops.joinToString(",")} max=${pageScrollState.maxValue}",
+        "moveBlock dir=$direction from=$selectedBlock target=$target tops=${blockTops.joinToString(",")} max=${pageScrollState.maxValue}",
       )
     }
-    // 用 BringIntoView 让垂直滚动容器自己把目标块滚进来，不再依赖手算的像素 top。
-    scope.launch { runCatching { blockBringIntoView[target].bringIntoView() } }
+    // vc146 Bug2：直接按测得的块位置算滚动目标，滚完再把当前卡片的行做一次兜底校准。
+    scrollBlockIntoView(target)
+    scope.launch {
+      kotlinx.coroutines.delay(260)
+      scrollBlockIntoView(selectedBlock)
+    }
     return true
   }
 
@@ -337,6 +375,9 @@ internal fun LiveHomeScreen(
   Box(
     modifier = Modifier
       .fillMaxSize()
+      .onSizeChanged { viewportHeightPx = it.height }
+      // vc146 Bug2：焦点环只在页面真正持有焦点时渲染；焦点被顶部栏/侧栏拿走时同步隐藏。
+      .onFocusChanged { pageFocused = it.isFocused }
       // 按键修饰必须放在 focusable 之前（否则它落在聚焦节点内侧，收不到按键）。
       .onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) {
@@ -366,7 +407,10 @@ internal fun LiveHomeScreen(
       verticalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
     ) {
       Box(
-        modifier = Modifier.bringIntoViewRequester(blockBringIntoView[BlockFollowing]).onGloballyPositioned { coords -> blockTops[BlockFollowing] = coords.positionInParent().y.roundToInt() },
+        modifier = Modifier.onGloballyPositioned { coords ->
+          blockTops[BlockFollowing] = coords.positionInParent().y.roundToInt()
+          blockHeights[BlockFollowing] = coords.size.height
+        },
       ) {
         LiveRoomsBlock(
           title = stringResource(R.string.live_section_following),
@@ -378,12 +422,15 @@ internal fun LiveHomeScreen(
             is LiveRowState.Ready -> ""
           },
           rooms = followingRooms,
-          selectedIndex = if (selectedBlock == BlockFollowing) followingIndex else -1,
+          selectedIndex = if (pageFocused && selectedBlock == BlockFollowing) followingIndex else -1,
           listState = followingListState,
         )
       }
       Box(
-        modifier = Modifier.bringIntoViewRequester(blockBringIntoView[BlockRecommend]).onGloballyPositioned { coords -> blockTops[BlockRecommend] = coords.positionInParent().y.roundToInt() },
+        modifier = Modifier.onGloballyPositioned { coords ->
+          blockTops[BlockRecommend] = coords.positionInParent().y.roundToInt()
+          blockHeights[BlockRecommend] = coords.size.height
+        },
       ) {
         LiveRoomsBlock(
           title = stringResource(R.string.live_section_recommend),
@@ -394,12 +441,15 @@ internal fun LiveHomeScreen(
             else -> stringResource(R.string.live_recommend_empty)
           },
           rooms = recommendRooms,
-          selectedIndex = if (selectedBlock == BlockRecommend) recommendIndex else -1,
+          selectedIndex = if (pageFocused && selectedBlock == BlockRecommend) recommendIndex else -1,
           listState = recommendListState,
         )
       }
       Box(
-        modifier = Modifier.bringIntoViewRequester(blockBringIntoView[BlockAreas]).onGloballyPositioned { coords -> blockTops[BlockAreas] = coords.positionInParent().y.roundToInt() },
+        modifier = Modifier.onGloballyPositioned { coords ->
+          blockTops[BlockAreas] = coords.positionInParent().y.roundToInt()
+          blockHeights[BlockAreas] = coords.size.height
+        },
       ) {
         LiveAreasBlock(
           title = stringResource(R.string.live_section_areas),
@@ -409,8 +459,8 @@ internal fun LiveHomeScreen(
           selectedAreaName = viewState.selectedArea?.let { area -> convertChineseText(area.name) }.orEmpty(),
           areaRooms = areaRooms,
           areaRoomsState = viewState.areaRooms,
-          selectedIndex = if (selectedBlock == BlockAreas) areaIndex else -1,
-          keypadSelected = selectedBlock == BlockAreas && !areaDetail && areaIndex >= areas.size,
+          selectedIndex = if (pageFocused && selectedBlock == BlockAreas) areaIndex else -1,
+          keypadSelected = pageFocused && selectedBlock == BlockAreas && !areaDetail && areaIndex >= areas.size,
           listState = areaListState,
         )
       }

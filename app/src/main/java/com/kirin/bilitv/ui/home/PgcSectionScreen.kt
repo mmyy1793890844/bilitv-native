@@ -1,0 +1,524 @@
+package com.kirin.bilitv.ui.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.size.Size
+import com.kirin.bilitv.R
+import com.kirin.bilitv.core.model.HomeSection
+import com.kirin.bilitv.core.model.VideoSummary
+import com.kirin.bilitv.core.pgc.PgcCardItem
+import com.kirin.bilitv.core.pgc.PgcRowType
+import com.kirin.bilitv.core.pgc.pgcRows
+import com.kirin.bilitv.ui.theme.BiliFocus
+import com.kirin.bilitv.ui.theme.BiliRadius
+import com.kirin.bilitv.ui.theme.BiliSizing
+import com.kirin.bilitv.ui.theme.LocalHomeColors
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * 动漫 / 影视模块页：手机 B 站那种「一行横滑海报」。
+ *
+ * - 动漫：番剧(1) / 国创(4) / 漫剧(search) / 短剧(8)
+ * - 影视：电影(2) / 电视剧(5) / 纪录片(3) / 综艺(7)
+ *
+ * B 站 PGC 只有 1~8 类，8 是真人竖屏短剧，没有「漫剧」类型；漫剧行用搜索接口取 UGC 卡片。
+ */
+private val RowTitleHeight = 26.dp
+private val RowSpacing = 14.dp
+private val CardGap = 10.dp
+private val PageVerticalPadding = 8.dp
+private const val CardsPerRow = 7
+
+@Composable
+internal fun PgcSectionScreen(
+  section: HomeSection,
+  viewModel: PgcHomeViewModel,
+  contentFocusRequester: FocusRequester,
+  restoreFocusRequestKey: Int,
+  onRestoreFocusHandled: (Int) -> Unit,
+  requestInitialFocus: Boolean,
+  onInitialFocusRequested: () -> Unit,
+  onMoveLeftToNav: () -> Boolean,
+  onBackToHeader: () -> Boolean,
+  onVideoSelected: (VideoSummary) -> Unit,
+) {
+  val rows = section.pgcRows ?: return
+  val allStates by viewModel.states.collectAsState()
+  val sectionState = allStates[section.key]
+  val rowStates = sectionState?.rowStates ?: rows.associateWith { PgcRowState.Loading }
+
+  androidx.compose.runtime.LaunchedEffect(section, viewModel) {
+    viewModel.ensureLoaded(section)
+  }
+
+  val scope = rememberCoroutineScope()
+  val homeColors = LocalHomeColors.current
+  val density = LocalDensity.current
+
+  var pageFocused by remember { mutableStateOf(false) }
+  val selectedRow = (sectionState?.selectedRow ?: 0).coerceIn(0, rows.lastIndex)
+  val selectedIndex = sectionState?.selectedIndex ?: 0
+
+  val rowScrollStates = remember(section.key) { rows.associateWith { LazyListState() } }
+  val pageScroll = rememberScrollState()
+  val rowTops = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
+  val rowHeights = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
+  var viewportHeightPx by remember { mutableIntStateOf(0) }
+
+  fun scrollToRow(rowIndex: Int) {
+    val row = rows.getOrNull(rowIndex) ?: return
+    val top = rowTops[row] ?: return
+    val height = rowHeights[row] ?: 0f
+    val viewport = viewportHeightPx.toFloat()
+    if (viewport <= 0f) return
+    val paddingPx = with(density) { PageVerticalPadding.toPx() }
+    val lower = top - paddingPx
+    val upper = top + height + paddingPx - viewport
+    val desired = if (lower > upper) lower else pageScroll.value.toFloat().coerceIn(lower, upper)
+    val clamped = desired.coerceIn(0f, pageScroll.maxValue.toFloat())
+    scope.launch { pageScroll.animateScrollTo(clamped.toInt()) }
+  }
+
+  fun moveRow(delta: Int): Boolean {
+    val target = selectedRow + delta
+    // 到顶=回顶部导航（否则 PGC 页会把 UP 吃掉，焦点永远出不去内容区）；
+    // 到底=原地不动，但不吞键会让默认焦点遍历乱跳，这里统一吃掉。
+    if (target < 0) return onBackToHeader()
+    if (target > rows.lastIndex) return true
+    val count = cardCount(rowStates[rows[target]])
+    val index = if (count > 0) selectedIndex.coerceIn(0, count - 1) else 0
+    viewModel.updateSelection(section, target, index)
+    scrollToRow(target)
+    return true
+  }
+
+  fun moveColumn(delta: Int): Boolean {
+    val row = rows[selectedRow]
+    val count = cardCount(rowStates[row])
+    if (count <= 0) return true
+    val target = selectedIndex + delta
+    if (target < 0) {
+      return onMoveLeftToNav()
+    }
+    if (target > count - 1) return true
+    viewModel.updateSelection(section, selectedRow, target)
+    val state = rowScrollStates.getValue(row)
+    scope.launch { ensureCardVisible(state, target) }
+    return true
+  }
+
+  fun confirm() {
+    when (val state = rowStates[rows[selectedRow]]) {
+      is PgcRowState.Ready -> {
+        val item = state.items.getOrNull(selectedIndex) ?: return
+        viewModel.openItem(section, item, onVideoSelected)
+      }
+      is PgcRowState.Failed -> viewModel.retryRow(section, rows[selectedRow])
+      else -> Unit
+    }
+  }
+
+  LaunchedEffect(restoreFocusRequestKey) {
+    if (restoreFocusRequestKey > 0) {
+      var focused = false
+      repeat(3) {
+        if (!focused) {
+          withFrameNanos { }
+          focused = runCatching { contentFocusRequester.requestFocus() }.isSuccess
+        }
+      }
+      // 播放页覆盖期间本页被移出组合，回来先把「原来的行/卡片」滚回可视区。
+      withFrameNanos { }
+      scrollToRow(selectedRow)
+      rowScrollStates[rows[selectedRow]]?.let { state ->
+        scope.launch { ensureCardVisible(state, selectedIndex) }
+      }
+      onRestoreFocusHandled(restoreFocusRequestKey)
+    }
+  }
+  LaunchedEffect(requestInitialFocus) {
+    if (requestInitialFocus) {
+      runCatching { contentFocusRequester.requestFocus() }
+      onInitialFocusRequested()
+    }
+  }
+  LaunchedEffect(sectionState?.messageRes) {
+    if (sectionState?.messageRes != null) {
+      delay(2500)
+      viewModel.consumeMessage(section)
+    }
+  }
+
+  BoxWithConstraints(
+    modifier = Modifier
+      .fillMaxSize()
+      .onSizeChanged { viewportHeightPx = it.height }
+      .focusRequester(contentFocusRequester)
+      .onFocusChanged { pageFocused = it.isFocused }
+      .onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) {
+          false
+        } else {
+          when {
+            event.key == Key.DirectionUp -> moveRow(-1)
+            event.key == Key.DirectionDown -> moveRow(1)
+            event.key == Key.DirectionLeft -> moveColumn(-1)
+            event.key == Key.DirectionRight -> moveColumn(1)
+            event.key.isConfirmKey() -> {
+              confirm()
+              true
+            }
+            event.key == Key.Back -> onBackToHeader()
+            else -> false
+          }
+        }
+      }
+      .focusable(),
+  ) {
+    val cardWidth = (maxWidth - CardGap * (CardsPerRow - 1)) / CardsPerRow
+    val posterHeight = cardWidth * 4f / 3f
+
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .verticalScroll(pageScroll)
+        .padding(vertical = PageVerticalPadding),
+      verticalArrangement = Arrangement.spacedBy(RowSpacing),
+    ) {
+      rows.forEachIndexed { rowIndex, row ->
+        PgcRowBlock(
+          row = row,
+          state = rowStates[row],
+          cardWidth = cardWidth,
+          posterHeight = posterHeight,
+          listState = rowScrollStates.getValue(row),
+          selected = pageFocused && selectedRow == rowIndex,
+          selectedIndex = if (selectedRow == rowIndex) selectedIndex else -1,
+          textPrimary = homeColors.textPrimary,
+          textSecondary = homeColors.textSecondary,
+          accent = homeColors.accent,
+          onPositioned = { top, height ->
+            rowTops[row] = top
+            rowHeights[row] = height
+          },
+        )
+      }
+    }
+
+    if (sectionState?.opening == true) {
+      Box(
+        modifier = Modifier
+          .align(Alignment.Center)
+          .background(BiliColorsScrim, RoundedCornerShape(BiliRadius.Panel))
+          .padding(horizontal = 18.dp, vertical = 10.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.pgc_opening),
+          color = homeColors.textPrimary,
+          fontSize = 15.sp,
+        )
+      }
+    }
+
+    sectionState?.messageRes?.let { messageRes ->
+      Text(
+        text = stringResource(messageRes),
+        color = homeColors.textPrimary,
+        fontSize = 15.sp,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(bottom = 18.dp)
+          .background(BiliColorsScrim, RoundedCornerShape(BiliRadius.Panel))
+          .padding(horizontal = 18.dp, vertical = 10.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun PgcRowBlock(
+  row: PgcRowType,
+  state: PgcRowState?,
+  cardWidth: Dp,
+  posterHeight: Dp,
+  listState: LazyListState,
+  selected: Boolean,
+  selectedIndex: Int,
+  textPrimary: Color,
+  textSecondary: Color,
+  accent: Color,
+  onPositioned: (Float, Float) -> Unit,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .onGloballyPositioned { coords ->
+        onPositioned(coords.positionInParent().y, coords.size.height.toFloat())
+      },
+  ) {
+    Row(
+      modifier = Modifier.height(RowTitleHeight),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = stringResource(row.titleRes),
+        color = textPrimary,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+      )
+    }
+
+    when (state) {
+      null, PgcRowState.Loading -> PgcRowMessageBlock(
+        message = stringResource(R.string.pgc_loading),
+        width = cardWidth,
+        height = posterHeight,
+        color = textSecondary,
+        emphasized = selected,
+        accent = accent,
+      )
+      PgcRowState.Empty -> PgcRowMessageBlock(
+        message = stringResource(R.string.pgc_empty),
+        width = cardWidth,
+        height = posterHeight,
+        color = textSecondary,
+        emphasized = selected,
+        accent = accent,
+      )
+      is PgcRowState.Failed -> PgcRowMessageBlock(
+        message = stringResource(R.string.pgc_failed),
+        width = cardWidth,
+        height = posterHeight,
+        color = textSecondary,
+        emphasized = selected,
+        accent = accent,
+      )
+      is PgcRowState.Ready -> LazyRow(
+        state = listState,
+        horizontalArrangement = Arrangement.spacedBy(CardGap),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        items(
+          items = state.items,
+          key = { item -> item.key },
+        ) { item ->
+          PgcPosterCard(
+            item = item,
+            width = cardWidth,
+            posterHeight = posterHeight,
+            focused = selected && state.items.indexOf(item) == selectedIndex,
+            accent = accent,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PgcRowMessageBlock(
+  message: String,
+  width: Dp,
+  height: Dp,
+  color: Color,
+  emphasized: Boolean,
+  accent: Color,
+) {
+  Box(
+    modifier = Modifier
+      .width(width)
+      .height(height)
+      .border(
+        BiliFocus.BorderWidth.takeIf { emphasized } ?: BiliFocus.RestingBorderWidth,
+        if (emphasized) accent else Color.Transparent,
+        RoundedCornerShape(BiliRadius.Card),
+      ),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = message,
+      color = color,
+      fontSize = 13.sp,
+      textAlign = TextAlign.Center,
+      maxLines = 2,
+    )
+  }
+}
+
+@Composable
+private fun PgcPosterCard(
+  item: PgcCardItem,
+  width: Dp,
+  posterHeight: Dp,
+  focused: Boolean,
+  accent: Color,
+  textPrimary: Color,
+  textSecondary: Color,
+) {
+  val context = LocalContext.current
+  val shape = RoundedCornerShape(BiliRadius.Card)
+  Box(
+    modifier = Modifier
+      .width(width)
+      .height(posterHeight + 78.dp)
+      .border(
+        if (focused) BiliFocus.BorderWidth else BiliFocus.RestingBorderWidth,
+        if (focused) accent else Color.Transparent,
+        shape,
+      )
+      .padding(2.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(posterHeight)
+          .background(Color(0xFF1F1F24), shape),
+      ) {
+        if (item.cover.isNotBlank()) {
+          AsyncImage(
+            model = ImageRequest.Builder(context)
+              .data(item.cover)
+              .size(Size(width = 360, height = 480))
+              .crossfade(false)
+              .build(),
+            imageLoader = context.imageLoader,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+              .fillMaxSize()
+              .background(Color(0xFF1F1F24)),
+          )
+        }
+
+        if (item.badge.isNotBlank()) {
+          Text(
+            text = item.badge,
+            color = Color.White,
+            fontSize = 11.sp,
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .padding(6.dp)
+              .background(
+                Brush.horizontalGradient(listOf(Color(0xCCFF6699), Color(0xCCFF8899))),
+                RoundedCornerShape(BiliRadius.None),
+              )
+              .padding(horizontal = 6.dp, vertical = 2.dp),
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(6.dp))
+
+      Text(
+        text = item.title,
+        color = textPrimary,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+
+      if (item.meta.isNotBlank()) {
+        Text(
+          text = item.meta,
+          color = textSecondary,
+          fontSize = 12.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.padding(top = 2.dp),
+        )
+      }
+    }
+  }
+}
+
+private fun cardCount(state: PgcRowState?): Int {
+  return when (state) {
+    is PgcRowState.Ready -> state.items.size
+    null, PgcRowState.Loading, PgcRowState.Empty, is PgcRowState.Failed -> 0
+  }
+}
+
+private fun Key.isConfirmKey(): Boolean {
+  return this == Key.Enter || this == Key.NumPadEnter || this == Key.DirectionCenter
+}
+
+private suspend fun ensureCardVisible(state: LazyListState, index: Int) {
+  val info = state.layoutInfo
+  val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+  val last = info.visibleItemsInfo.lastOrNull()?.index ?: first
+  val visibleCount = (last - first + 1).coerceAtLeast(1)
+  val maxIndex = (info.totalItemsCount - 1).coerceAtLeast(0)
+  when {
+    index < first -> state.animateScrollToItem((first - visibleCount).coerceIn(0, maxIndex))
+    index > last -> state.animateScrollToItem((first + visibleCount).coerceIn(0, maxIndex))
+  }
+}
+
+private val BiliColorsScrim = Color(0xE6101014)

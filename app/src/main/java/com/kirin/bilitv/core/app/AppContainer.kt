@@ -10,6 +10,7 @@ import com.kirin.bilitv.core.live.LiveRepository
 import com.kirin.bilitv.core.network.BiliApiClient
 import com.kirin.bilitv.core.network.BiliHttpClientFactory
 import com.kirin.bilitv.core.network.VideoRepository
+import com.kirin.bilitv.core.pgc.PgcRepository
 import com.kirin.bilitv.core.player.CodecCapabilityProbe
 import com.kirin.bilitv.core.player.DanmakuSettingsStore
 import com.kirin.bilitv.core.player.PlaybackProgressStore
@@ -83,6 +84,15 @@ class AppContainer(context: Context) {
     )
   }
   val tvLoginSigner: TvLoginSigner by lazy { TvLoginSigner() }
+  // vc146：动漫/影视 PGC 模块（索引 + 季详情 + 短剧 av 转换 + 漫剧搜索）。
+  internal val pgcRepository: PgcRepository by lazy {
+    PgcRepository(
+      apiClient = apiClient,
+      wbiKeyRepository = wbiKeyRepository,
+      wbiSigner = wbiSigner,
+      sessionStore = sessionStore,
+    )
+  }
   val authRepository: AuthRepository by lazy {
     AuthRepository(
       apiClient = apiClient,

@@ -111,6 +111,7 @@ internal fun FeaturedScreen(
   sidebarRevealed: Boolean,
   onCollapseSidebar: () -> Unit,
   contentFocusRequestKey: Int,
+  stopPlaybackKey: Int = 0,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
 
@@ -163,6 +164,7 @@ internal fun FeaturedScreen(
     sidebarRevealed = sidebarRevealed,
     onCollapseSidebar = onCollapseSidebar,
     contentFocusRequestKey = contentFocusRequestKey,
+    stopPlaybackKey = stopPlaybackKey,
   )
 }
 
@@ -186,6 +188,7 @@ private fun FeaturedInlineFeed(
   sidebarRevealed: Boolean,
   onCollapseSidebar: () -> Unit,
   contentFocusRequestKey: Int,
+  stopPlaybackKey: Int,
 ) {
   var activeIndex by rememberSaveable { mutableIntStateOf(0) }
   var manualNextToken by remember { mutableIntStateOf(0) }
@@ -222,6 +225,17 @@ private fun FeaturedInlineFeed(
     if (restoreFocusRequestKey > 0) {
       activeIndex = restoredIndex.coerceIn(0, videos.lastIndex)
       onRestoreFocusHandled(restoreFocusRequestKey)
+    }
+  }
+
+  // vc146 Bug3：精选页第 1 次返回 = 退出播放态（暂停并收起控件，停在当前帧），页面与焦点都不动。
+  LaunchedEffect(stopPlaybackKey) {
+    if (stopPlaybackKey > 0) {
+      runCatching { playerHandle.player?.pause() }
+      controlsVisible = false
+      menuOpen = false
+      previewPositionMs = null
+      controlsShownAtMs = 0L
     }
   }
 
