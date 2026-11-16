@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -67,10 +69,15 @@ import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.player.PlaybackRepository
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
+import com.kirin.bilitv.core.social.VideoInteractionRepository
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.i18n.convertChineseText
 import com.kirin.bilitv.ui.player.MiniProgressBar
 import com.kirin.bilitv.ui.player.PlayerDanmakuLayer
+import com.kirin.bilitv.ui.player.PlayerTripleActions
+import com.kirin.bilitv.ui.player.PlayerTripleLikeBadge
+import com.kirin.bilitv.ui.player.PlayerTripleOverlay
+import com.kirin.bilitv.ui.player.TripleMenuLikeIndex
 import com.kirin.bilitv.ui.player.TvProgressBar
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
@@ -79,6 +86,7 @@ import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
 import com.kirin.bilitv.ui.theme.LocalHomeColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 @Stable
@@ -102,6 +110,7 @@ internal fun FeaturedScreen(
 
   onRestoreFocusHandled: (Int) -> Unit,
   playbackRepository: PlaybackRepository,
+  interactionRepository: VideoInteractionRepository,
   playbackHttpClient: OkHttpClient,
   codecPreference: PlaybackCodecPreference,
   qualityPreference: PlaybackQualityPreference,
@@ -155,6 +164,7 @@ internal fun FeaturedScreen(
     onRestoreFocusHandled = onRestoreFocusHandled,
     onLoadMore = viewModel::loadNextPage,
     playbackRepository = playbackRepository,
+    interactionRepository = interactionRepository,
     playbackHttpClient = playbackHttpClient,
     codecPreference = codecPreference,
     qualityPreference = qualityPreference,
@@ -179,6 +189,7 @@ private fun FeaturedInlineFeed(
   onRestoreFocusHandled: (Int) -> Unit,
   onLoadMore: () -> Unit,
   playbackRepository: PlaybackRepository,
+  interactionRepository: VideoInteractionRepository,
   playbackHttpClient: OkHttpClient,
   codecPreference: PlaybackCodecPreference,
   qualityPreference: PlaybackQualityPreference,
@@ -206,6 +217,22 @@ private fun FeaturedInlineFeed(
   var controlsShownAtMs by remember { mutableLongStateOf(0L) }
   var previewTick by remember { mutableIntStateOf(0) }
   val playerHandle = remember { FeaturedPlayerHandle() }
+
+  // vc149：精选页同样支持一键三连。精选信息层没有控制栏可停靠点赞键，
+  // 所以这里用「长按确认键 = 弹三连菜单」的等价手势，短按确认键仍然是播放/暂停（F4-B 终验行为不变）。
+  val interactionScope = rememberCoroutineScope()
+  val tripleContext = LocalContext.current
+  val tripleActions = remember(interactionRepository, tripleContext) {
+    PlayerTripleActions(
+      context = tripleContext,
+      scope = interactionScope,
+      repository = interactionRepository,
+      isPlaying = { playerHandle.player?.isPlaying == true },
+      pausePlayback = { playerHandle.player?.pause() },
+      resumePlayback = { playerHandle.player?.play() },
+    )
+  }
+  var confirmPressArmed by remember { mutableStateOf(false) }
 
   val danmakuSettings by danmakuSettingsStore.settings.collectAsState(initial = DanmakuSettings())
   var danmakuEntries by remember { mutableStateOf<List<DanmakuEntry>>(emptyList()) }
@@ -258,6 +285,14 @@ private fun FeaturedInlineFeed(
   val currentVideo = videos.getOrNull(activeIndex) ?: videos.first()
   val currentIndex = videos.indexOf(currentVideo).coerceAtLeast(0)
 
+  // vc149：换片即刷新三连状态；离开精选页时取消在飞的充能/提示协程。
+  LaunchedEffect(currentVideo.bvid) {
+    tripleActions.sync(currentVideo.bvid)
+  }
+  DisposableEffect(tripleActions) {
+    onDispose { tripleActions.dispose() }
+  }
+
   fun showControls(stickyMenu: Boolean = false) {
     controlsVisible = true
     controlsShownAtMs = SystemClock.elapsedRealtime()
@@ -271,6 +306,8 @@ private fun FeaturedInlineFeed(
   }
 
   fun hideControls() {
+    // vc149：信息层收起时把三连菜单一起收掉（菜单自己会把暂停恢复），不留暂停残影。
+    if (tripleActions.menuVisible) tripleActions.closeMenu()
     controlsVisible = false
     menuOpen = false
     previewPositionMs = null
@@ -278,6 +315,11 @@ private fun FeaturedInlineFeed(
     if (DiagControlLogs) {
       Log.i(DiagControlLogTag, "hide t=${SystemClock.elapsedRealtime()} ms")
     }
+  }
+
+  // 长按在信息层隐藏时也能触发，菜单一出现就把信息层亮出来，避免「有菜单没遮挡层」。
+  LaunchedEffect(tripleActions.menuVisible) {
+    if (tripleActions.menuVisible) showControls()
   }
 
   fun commitPreviewSeek() {
@@ -346,7 +388,7 @@ private fun FeaturedInlineFeed(
 
   // 控件自动隐藏：4000ms（BiliMotion.PlayerControlsAutoHideMs）；菜单钉住或拖进度时不隐藏。
   LaunchedEffect(controlsVisible, menuOpen, previewPositionMs, controlsTick) {
-    if (!controlsVisible || menuOpen || previewPositionMs != null) {
+    if (!controlsVisible || menuOpen || previewPositionMs != null || tripleActions.menuVisible) {
       return@LaunchedEffect
     }
     if (DiagControlLogs) {
@@ -404,8 +446,64 @@ private fun FeaturedInlineFeed(
       .focusable()
       .semantics { contentDescription = featuredPlayerAreaDescription }
       .onPreviewKeyEvent { event ->
+        val isConfirmKey = event.key == Key.DirectionCenter ||
+          event.key == Key.Enter ||
+          event.key == Key.NumPadEnter
+        // vc149：长按确认键弹三连菜单，短按确认键仍是播放/暂停——差别只在「松手时执行」。
+        if (event.type == KeyEventType.KeyUp) {
+          if (isConfirmKey) {
+            if (tripleActions.menuVisible) {
+              confirmPressArmed = false
+              tripleActions.onPressEnd(armShortLike = false)
+              return@onPreviewKeyEvent true
+            }
+            if (confirmPressArmed) {
+              confirmPressArmed = false
+              tripleActions.onPressEnd(armShortLike = false)
+              togglePlayPause()
+              showControls()
+              return@onPreviewKeyEvent true
+            }
+          }
+          return@onPreviewKeyEvent false
+        }
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
+        }
+        // vc149：三连菜单打开时接管全部方向键；上下/返回/确认以外的键一律吞掉，避免穿透到 seek/切条。
+        if (tripleActions.menuVisible) {
+          return@onPreviewKeyEvent when (event.key) {
+            Key.Back -> {
+              tripleActions.closeMenu()
+              showControls()
+              true
+            }
+            Key.DirectionLeft -> {
+              tripleActions.onMenuMove(-1)
+              true
+            }
+            Key.DirectionRight -> {
+              tripleActions.onMenuMove(1)
+              true
+            }
+            Key.DirectionUp,
+            Key.DirectionDown -> {
+              tripleActions.closeMenu()
+              showControls()
+              true
+            }
+            Key.DirectionCenter,
+            Key.Enter,
+            Key.NumPadEnter -> {
+              if (tripleActions.menuIndex == TripleMenuLikeIndex) {
+                tripleActions.onPressStart(armShortLike = true)
+              } else {
+                tripleActions.activateMenuItem()
+              }
+              true
+            }
+            else -> true
+          }
         }
         if (DiagControlLogs && (event.key == Key.DirectionUp || event.key == Key.DirectionDown)) {
           // 注入时刻用系统 KeyEvent.eventTime（设备时钟域），用来量「按键→切条生效」的真实延迟。
@@ -483,8 +581,9 @@ private fun FeaturedInlineFeed(
                 true
               }
               else -> {
-                togglePlayPause()
-                showControls()
+                // vc149：按下先挂长按判定，松手才执行播放/暂停——按满 380ms 则改为弹出三连菜单。
+                confirmPressArmed = true
+                tripleActions.onPressStart(armShortLike = false)
                 true
               }
             }
@@ -627,6 +726,12 @@ private fun FeaturedInlineFeed(
           ) {
             Column {
               Row(verticalAlignment = Alignment.CenterVertically) {
+                // vc149：精选页的点赞键（只作状态显示与充能反馈，焦点仍由整块视频区持有）。
+                PlayerTripleLikeBadge(
+                  liked = tripleActions.liked,
+                  chargeProgress = tripleActions.chargeProgress,
+                )
+                Spacer(modifier = Modifier.width(BiliSpacing.Md))
                 Text(
                   text = formatFeaturedTime(previewPositionMs ?: playerHandle.positionState.value),
                   color = LocalHomeColors.current.textPrimary,
@@ -667,6 +772,9 @@ private fun FeaturedInlineFeed(
           }
         }
       }
+
+      // vc149：三连菜单/结果提示独立于信息层显隐——菜单打开即把信息层顶起来，成功提示还能留在画面上。
+      PlayerTripleOverlay(tripleActions)
     }
   }
 }

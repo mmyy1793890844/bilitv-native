@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +73,7 @@ import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.LocalHomeColors
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -126,6 +127,9 @@ internal fun PgcSectionScreen(
   val selectedIndex = sectionState?.selectedIndex ?: 0
 
   val rowScrollStates = remember(section.key) { rows.associateWith { LazyListState() } }
+  // vc149 问题A：每行的「把选中卡滚进可视区」任务单独持有，后一次取消前一次，
+  // 避免纵向移动和「换列/换行」两条路径同时 animateScrollToItem 打架。
+  val rowRevealJobs = remember(section.key) { mutableMapOf<PgcRowType, Job>() }
   val pageScroll = rememberScrollState()
   val rowTops = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
   val rowHeights = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
@@ -145,16 +149,30 @@ internal fun PgcSectionScreen(
     scope.launch { pageScroll.animateScrollTo(clamped.toInt()) }
   }
 
+  /** 把指定行的第 index 张卡滚进可视区（跨页时按整页推，保持与源行相同的「第几页」手感）。 */
+  fun revealCard(row: PgcRowType, index: Int) {
+    val state = rowScrollStates[row] ?: return
+    rowRevealJobs[row]?.cancel()
+    rowRevealJobs[row] = scope.launch { ensureCardVisible(state, index) }
+  }
+
   fun moveRow(delta: Int): Boolean {
     val target = selectedRow + delta
     // 到顶=回顶部导航（否则 PGC 页会把 UP 吃掉，焦点永远出不去内容区）；
     // 到底=原地不动，但不吞键会让默认焦点遍历乱跳，这里统一吃掉。
     if (target < 0) return onBackToHeader()
     if (target > rows.lastIndex) return true
-    val count = cardCount(rowStates[rows[target]])
+    val targetRow = rows[target]
+    val count = cardCount(rowStates[targetRow])
+    // vc149 问题A：列号跨行沿用（同列），但目标行必须同时把横向分页滚到位。
+    // 旧实现只改列号、不滚目标行：从第 2 页（第 8 张）按 DOWN 时，目标行还停在第 1 页，
+    // 选中的第 8 张在屏外 → 看起来就是「焦点丢了」。不足则夹到该行最后一列。
     val index = if (count > 0) selectedIndex.coerceIn(0, count - 1) else 0
     viewModel.updateSelection(section, target, index)
     scrollToRow(target)
+    if (count > 0) {
+      revealCard(targetRow, index)
+    }
     return true
   }
 
@@ -168,8 +186,7 @@ internal fun PgcSectionScreen(
     }
     if (target > count - 1) return true
     viewModel.updateSelection(section, selectedRow, target)
-    val state = rowScrollStates.getValue(row)
-    scope.launch { ensureCardVisible(state, target) }
+    revealCard(row, target)
     return true
   }
 
@@ -196,10 +213,18 @@ internal fun PgcSectionScreen(
       // 播放页覆盖期间本页被移出组合，回来先把「原来的行/卡片」滚回可视区。
       withFrameNanos { }
       scrollToRow(selectedRow)
-      rowScrollStates[rows[selectedRow]]?.let { state ->
-        scope.launch { ensureCardVisible(state, selectedIndex) }
-      }
+      revealCard(rows[selectedRow], selectedIndex)
       onRestoreFocusHandled(restoreFocusRequestKey)
+    }
+  }
+  // vc149 问题A：换行 / 该行数据到位（Loading→Ready）后，把选中卡补滚进可视区。
+  // 这条只在「行变化」或「该行条数变化」时触发，不与左右移动的滚动作业抢同一个 Job。
+  val activeRowType = rows[selectedRow]
+  val activeRowCount = cardCount(rowStates[activeRowType])
+  LaunchedEffect(selectedRow, activeRowType, activeRowCount) {
+    if (activeRowCount > 0 && selectedIndex in 0 until activeRowCount) {
+      withFrameNanos { }
+      revealCard(activeRowType, selectedIndex)
     }
   }
   LaunchedEffect(requestInitialFocus) {
@@ -252,6 +277,7 @@ internal fun PgcSectionScreen(
       verticalArrangement = Arrangement.spacedBy(RowSpacing),
     ) {
       rows.forEachIndexed { rowIndex, row ->
+        val rowCount = cardCount(rowStates[row])
         PgcRowBlock(
           row = row,
           state = rowStates[row],
@@ -259,7 +285,12 @@ internal fun PgcSectionScreen(
           posterHeight = posterHeight,
           listState = rowScrollStates.getValue(row),
           selected = pageFocused && selectedRow == rowIndex,
-          selectedIndex = if (selectedRow == rowIndex) selectedIndex else -1,
+          // 数据变少（刷新/换页）时把画出来的高亮夹回有效范围，避免高亮直接消失。
+          selectedIndex = when {
+            selectedRow != rowIndex -> -1
+            rowCount > 0 -> selectedIndex.coerceIn(0, rowCount - 1)
+            else -> -1
+          },
           textPrimary = homeColors.textPrimary,
           textSecondary = homeColors.textSecondary,
           accent = homeColors.accent,
@@ -365,15 +396,15 @@ private fun PgcRowBlock(
         horizontalArrangement = Arrangement.spacedBy(CardGap),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        items(
+        itemsIndexed(
           items = state.items,
-          key = { item -> item.key },
-        ) { item ->
+          key = { _, item -> item.key },
+        ) { index, item ->
           PgcPosterCard(
             item = item,
             width = cardWidth,
             posterHeight = posterHeight,
-            focused = selected && state.items.indexOf(item) == selectedIndex,
+            focused = selected && index == selectedIndex,
             accent = accent,
             textPrimary = textPrimary,
             textSecondary = textSecondary,
@@ -516,14 +547,28 @@ private fun Key.isConfirmKey(): Boolean {
 
 private suspend fun ensureCardVisible(state: LazyListState, index: Int) {
   val info = state.layoutInfo
-  val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
-  val last = info.visibleItemsInfo.lastOrNull()?.index ?: first
-  val visibleCount = (last - first + 1).coerceAtLeast(1)
   val maxIndex = (info.totalItemsCount - 1).coerceAtLeast(0)
-  when {
-    index < first -> state.animateScrollToItem((first - visibleCount).coerceIn(0, maxIndex))
-    index > last -> state.animateScrollToItem((first + visibleCount).coerceIn(0, maxIndex))
+  val target = index.coerceIn(0, maxIndex)
+  val visible = info.visibleItemsInfo
+  if (visible.isEmpty()) {
+    // 该行还没量过（刚组合出来）：直接定位到目标卡，至少保证它可见。
+    state.scrollToItem(target)
+    return
   }
+  val first = visible.first().index
+  val last = visible.last().index
+  val visibleCount = (last - first + 1).coerceAtLeast(1)
+  val pageStart = when {
+    target < first -> (first - visibleCount).coerceIn(0, maxIndex)
+    target > last -> {
+      // vc149 问题A：按「目标卡所在页」对齐，而不是只推一页；
+      // 否则从很后面（例如返回播放前停在第 20 张）只推一页仍会把卡留在屏外。
+      val pages = (target - first) / visibleCount
+      (first + pages * visibleCount).coerceIn(0, maxIndex)
+    }
+    else -> return
+  }
+  state.animateScrollToItem(pageStart)
 }
 
 private val BiliColorsScrim = Color(0xE6101014)

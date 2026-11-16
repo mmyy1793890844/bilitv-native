@@ -15,9 +15,9 @@ import kotlinx.coroutines.launch
 
 internal class HistoryFeedViewModel(
   private val videoRepository: VideoRepository,
-) : ViewModel() {
+) : ViewModel(), PagedFeedController {
   private val _viewState = MutableStateFlow(UserFeedViewState())
-  val viewState: StateFlow<UserFeedViewState> = _viewState.asStateFlow()
+  override val viewState: StateFlow<UserFeedViewState> = _viewState.asStateFlow()
 
   private var nextViewAt = 0L
   private var nextMax = 0L
@@ -27,7 +27,7 @@ internal class HistoryFeedViewModel(
   private var firstPageJob: Job? = null
   private var nextPageJob: Job? = null
 
-  fun loadFirstPage(forceRefresh: Boolean) {
+  override fun loadFirstPage(forceRefresh: Boolean) {
     if (!forceRefresh && loadedOnce) {
       return
     }
@@ -72,7 +72,7 @@ internal class HistoryFeedViewModel(
     }
   }
 
-  fun refreshForManualKey(manualRefreshKey: Int): Boolean {
+  override fun refreshForManualKey(manualRefreshKey: Int): Boolean {
     if (manualRefreshKey <= 0 || manualRefreshKey == handledManualRefreshKey) {
       return false
     }
@@ -81,11 +81,11 @@ internal class HistoryFeedViewModel(
     return true
   }
 
-  fun retry() {
+  override fun retry() {
     loadFirstPage(forceRefresh = true)
   }
 
-  fun loadNextPage() {
+  override fun loadNextPage() {
     val currentState = _viewState.value.state as? UserFeedState.Success ?: return
     if (currentState.loadingMore || currentState.endReached) {
       return

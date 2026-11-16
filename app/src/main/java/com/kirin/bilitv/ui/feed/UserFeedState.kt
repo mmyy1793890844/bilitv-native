@@ -1,6 +1,23 @@
 package com.kirin.bilitv.ui.feed
 
 import com.kirin.bilitv.core.model.VideoSummary
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * vc149：分页列表控制器。历史 / 热门 / 收藏三页共用一个列表壳，
+ * 各自只实现「怎么翻页」，UI 侧不关心数据源差异。
+ */
+internal interface PagedFeedController {
+  val viewState: StateFlow<UserFeedViewState>
+
+  fun loadFirstPage(forceRefresh: Boolean)
+
+  fun loadNextPage()
+
+  fun retry()
+
+  fun refreshForManualKey(manualRefreshKey: Int): Boolean
+}
 
 internal data class UserFeedViewState(
   val state: UserFeedState = UserFeedState.Loading,

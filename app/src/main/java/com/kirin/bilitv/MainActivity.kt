@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         BiliTvApp(
           videoRepository = appContainer.videoRepository,
           playbackRepository = appContainer.playbackRepository,
+          videoInteractionRepository = appContainer.videoInteractionRepository,
           danmakuSettingsStore = appContainer.danmakuSettingsStore,
           playbackHttpClient = appContainer.playbackHttpClient,
           codecCapabilityProbe = appContainer.codecCapabilityProbe,

@@ -83,6 +83,7 @@ import com.kirin.bilitv.core.settings.AppSettings
 import com.kirin.bilitv.core.settings.AppSettingsStore
 import com.kirin.bilitv.core.settings.DeviceCapabilityProfile
 import com.kirin.bilitv.core.settings.supportsLiquidGlassCards
+import com.kirin.bilitv.core.social.VideoInteractionRepository
 import com.kirin.bilitv.core.storage.SearchHistoryStore
 import com.kirin.bilitv.core.storage.SessionStore
 import com.kirin.bilitv.core.storage.UserSession
@@ -91,6 +92,9 @@ import com.kirin.bilitv.ui.feed.DynamicFeedViewModel
 import com.kirin.bilitv.ui.feed.HistoryFeedScreen
 import com.kirin.bilitv.ui.feed.HistoryFeedViewModel
 import com.kirin.bilitv.ui.feed.UserFeedFocusState
+import com.kirin.bilitv.ui.feed.PopularFeedViewModel
+import com.kirin.bilitv.ui.feed.FavoritesFeedViewModel
+import com.kirin.bilitv.ui.history.HistoryBoardScreen
 import com.kirin.bilitv.ui.featured.FeaturedFocusState
 import com.kirin.bilitv.ui.featured.FeaturedScreen
 import com.kirin.bilitv.ui.featured.FeaturedViewModel
@@ -151,6 +155,7 @@ private fun isConstrainedTvUiDevice(context: android.content.Context): Boolean {
 fun BiliTvApp(
   videoRepository: VideoRepository,
   playbackRepository: PlaybackRepository,
+  videoInteractionRepository: VideoInteractionRepository,
   danmakuSettingsStore: DanmakuSettingsStore,
   playbackHttpClient: OkHttpClient,
   codecCapabilityProbe: CodecCapabilityProbe,
@@ -224,6 +229,17 @@ fun BiliTvApp(
   val historyFeedViewModel: HistoryFeedViewModel = viewModel(
     factory = remember(videoRepository) {
       HistoryFeedViewModel.factory(videoRepository)
+    },
+  )
+  // vc149：历史 + 收藏合并板块——热门页复用首页热门分区分页，收藏页走默认收藏夹。
+  val popularFeedViewModel: PopularFeedViewModel = viewModel(
+    factory = remember(videoRepository) {
+      PopularFeedViewModel.factory(videoRepository)
+    },
+  )
+  val favoritesFeedViewModel: FavoritesFeedViewModel = viewModel(
+    factory = remember(videoRepository) {
+      FavoritesFeedViewModel.factory(videoRepository)
     },
   )
   // vc143：直播页搬到顶部栏第 5 项，数据源与播放页共用 AppContainer 里的 LiveRepository。
@@ -933,6 +949,7 @@ fun BiliTvApp(
                     shellFocusState.clearFocusRestoreRequest(AppDestination.Featured, key)
                   },
                   playbackRepository = playbackRepository,
+                  interactionRepository = videoInteractionRepository,
                   playbackHttpClient = playbackHttpClient,
                   codecPreference = effectivePlaybackCodecPreference,
                   qualityPreference = settings.playbackQualityPreference,
@@ -957,13 +974,15 @@ fun BiliTvApp(
                     startPlaybackFromCard(video)
                   },
                 )
-                AppDestination.History -> HistoryFeedScreen(
-                  viewModel = historyFeedViewModel,
+                AppDestination.History -> HistoryBoardScreen(
+                  historyViewModel = historyFeedViewModel,
+                  popularViewModel = popularFeedViewModel,
+                  favoritesViewModel = favoritesFeedViewModel,
                   isLoggedIn = userSession.isLoggedIn,
-                  focusState = historyFeedFocusState,
+                  historyFocusState = historyFeedFocusState,
+                  contentFocusRequester = shellFocusState.historyFocusRequester,
                   autoRefreshOnSwitch = autoRefreshOnSwitch,
                   manualRefreshKey = historyManualRefreshKey,
-                  firstItemFocusRequester = shellFocusState.historyFocusRequester,
                   restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.History),
                   onRestoreFocusHandled = { key ->
                     shellFocusState.clearFocusRestoreRequest(AppDestination.History, key)
@@ -1125,6 +1144,7 @@ fun BiliTvApp(
               request = displayedPlaybackRequest,
               videoRepository = videoRepository,
               playbackRepository = playbackRepository,
+              interactionRepository = videoInteractionRepository,
               danmakuSettingsStore = danmakuSettingsStore,
               playbackHttpClient = playbackHttpClient,
               playbackCodecPreference = effectivePlaybackCodecPreference,

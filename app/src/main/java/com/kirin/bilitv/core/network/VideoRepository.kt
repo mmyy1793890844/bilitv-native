@@ -35,6 +35,15 @@ class VideoRepository(
     apiClient = apiClient,
     sessionStore = sessionStore,
   )
+  // vc149：历史/收藏合并板块的收藏数据源（默认收藏夹，与播放页三连收藏同一夹）。
+  private val favoritesRepository = FavoritesRepository(
+    apiClient = apiClient,
+    sessionStore = sessionStore,
+  )
+
+  suspend fun getFavoritePage(page: Int, pageSize: Int = FavoritePageSize): FavoriteFeedPage {
+    return favoritesRepository.getFavoritePage(page = page, pageSize = pageSize)
+  }
 
   suspend fun getHomeSectionVideos(
     section: HomeSection,
@@ -143,6 +152,7 @@ class VideoRepository(
   private companion object {
     const val SearchOrderTotalRank = "totalrank"
     const val HistoryPageSize = 30
+    const val FavoritePageSize = 20
     const val SpaceOrderPubdate = "pubdate"
     const val FollowAction = 1
     const val UnfollowAction = 2

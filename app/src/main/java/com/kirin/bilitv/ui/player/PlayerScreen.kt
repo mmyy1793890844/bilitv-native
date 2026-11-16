@@ -111,6 +111,7 @@ import com.kirin.bilitv.core.player.PlaybackTrack
 import com.kirin.bilitv.core.player.PlayerComment
 import com.kirin.bilitv.core.player.VideoshotData
 import com.kirin.bilitv.core.player.createTvPlaybackLoadControl
+import com.kirin.bilitv.core.social.VideoInteractionRepository
 import com.kirin.bilitv.ui.common.ClockOverlay
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.common.currentClockMinuteKey
@@ -145,6 +146,7 @@ fun PlayerScreen(
   request: PlaybackRequest,
   videoRepository: VideoRepository,
   playbackRepository: PlaybackRepository,
+  interactionRepository: VideoInteractionRepository,
   danmakuSettingsStore: DanmakuSettingsStore,
   playbackHttpClient: OkHttpClient,
   playbackCodecPreference: PlaybackCodecPreference,
@@ -267,6 +269,23 @@ fun PlayerScreen(
   var playerView by remember { mutableStateOf<PlayerView?>(null) }
   // A8：保屏已交给 player.setWakeMode(C.WAKE_MODE_LOCAL)，手写 WakeLock 下线（字段保留为 null 兼容既有调用点）。
   val playbackWakeLock: PowerManager.WakeLock? = null
+  // vc149：点赞/投币/收藏三连状态机（真实账号行为，失败必有提示）。
+  val tripleActions = remember(interactionRepository) {
+    PlayerTripleActions(
+      context = context,
+      scope = coroutineScope,
+      repository = interactionRepository,
+      isPlaying = { player.isPlaying },
+      pausePlayback = { player.pause() },
+      resumePlayback = { player.play() },
+    )
+  }
+  LaunchedEffect(displayRequest.bvid) {
+    tripleActions.sync(displayRequest.bvid)
+  }
+  DisposableEffect(tripleActions) {
+    onDispose { tripleActions.dispose() }
+  }
 
   fun checkpointPlaybackSession(positionMs: Long) {
     val loadState = playerLoadStateHolder.viewState
@@ -375,6 +394,8 @@ fun PlayerScreen(
 
   fun hideControlsForPlayback() {
 	    if (showUnfollowConfirm) return
+	    // vc149：三连菜单属于信息层，控制栏收起时一并收掉并恢复播放，避免留下暂停残影。
+	    if (tripleActions.menuVisible) tripleActions.closeMenu()
 	    activePanel = PlayerPanel.None
 	    previewPositionMs = null
 	    overlayFocusStateHolder.clearProgressFocus()
@@ -1060,6 +1081,8 @@ fun PlayerScreen(
 
   fun activateFocusedControl() {
     when (focusedControl) {
+      // vc149：鼠标/触摸点按点赞键 = 短按点赞；长按三连走遥控器按键路径（onPressStart/End）。
+      PlayerControl.Like -> tripleActions.toggleLike()
       PlayerControl.Settings -> openPanel(PlayerPanel.Main)
       PlayerControl.Episodes -> openPanel(PlayerPanel.Episodes)
       PlayerControl.Up -> openUpVideos(UpVideoOrderLatest)
@@ -1411,6 +1434,21 @@ fun PlayerScreen(
       .focusRequester(controlsFocusRequester)
       .focusable()
       .onPreviewKeyEvent { event ->
+        val isConfirmKey = event.key == Key.DirectionCenter ||
+          event.key == Key.Enter ||
+          event.key == Key.NumPadEnter
+        // vc149：长按点赞键要看「松手」，所以确认键的 KeyUp 必须在这里消费掉。
+        if (event.type == KeyEventType.KeyUp) {
+          if (isConfirmKey && (
+              tripleActions.menuVisible ||
+                (!progressFocused && focusedControl == PlayerControl.Like)
+              )
+          ) {
+            tripleActions.onPressEnd(armShortLike = true)
+            return@onPreviewKeyEvent true
+          }
+          return@onPreviewKeyEvent false
+        }
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
         }
@@ -1445,6 +1483,39 @@ fun PlayerScreen(
         if (playerState !is PlayerScreenState.Ready && event.key != Key.Back) {
           return@onPreviewKeyEvent false
         }
+        // vc149：三连菜单打开时，方向键只在菜单三项内移动，上下/返回直接收起菜单并恢复播放。
+        if (tripleActions.menuVisible) {
+          return@onPreviewKeyEvent when (event.key) {
+            Key.Back -> {
+              tripleActions.closeMenu()
+              true
+            }
+            Key.DirectionLeft -> {
+              tripleActions.onMenuMove(-1)
+              true
+            }
+            Key.DirectionRight -> {
+              tripleActions.onMenuMove(1)
+              true
+            }
+            Key.DirectionUp,
+            Key.DirectionDown -> {
+              tripleActions.closeMenu()
+              true
+            }
+            Key.DirectionCenter,
+            Key.Enter,
+            Key.NumPadEnter -> {
+              if (tripleActions.menuIndex == TripleMenuLikeIndex) {
+                tripleActions.onPressStart(armShortLike = true)
+              } else {
+                tripleActions.activateMenuItem()
+              }
+              true
+            }
+            else -> true
+          }
+        }
         when (event.key) {
           Key.Back -> {
             closePanelOrControls()
@@ -1457,7 +1528,15 @@ fun PlayerScreen(
           Key.DirectionCenter,
           Key.Enter,
           Key.NumPadEnter -> {
-            if (controlsVisible || activePanel != PlayerPanel.None || previewPositionMs != null) {
+            // vc149：点赞键的按下先进入长按判定（380ms 后弹菜单并充能），松手由 KeyUp 分支决定是短按点赞还是取消。
+            if (controlsVisible &&
+              !progressFocused &&
+              activePanel == PlayerPanel.None &&
+              previewPositionMs == null &&
+              focusedControl == PlayerControl.Like
+            ) {
+              tripleActions.onPressStart(armShortLike = true)
+            } else if (controlsVisible || activePanel != PlayerPanel.None || previewPositionMs != null) {
               activateFocusedOverlay()
             } else {
               togglePlayback()
@@ -1675,6 +1754,7 @@ fun PlayerScreen(
             showClock = showClock,
             clockText = clockText,
             showMiniProgressBar = showMiniProgressBar,
+            tripleActions = tripleActions,
           )
         }
         PlayerSharedOverlay(

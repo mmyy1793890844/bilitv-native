@@ -228,6 +228,14 @@ object BiliSizing {
   val PlayerSettingsChevronSize = 20.dp
   val PlayerSeekPreviewWidth = 240.dp
   val PlayerSeekPreviewHeight = 96.dp
+  // vc149 播放页三连菜单（点赞 / 投币 / 收藏）
+  val PlayerTriplePanelWidth = 424.dp
+  val PlayerTriplePanelHeight = 148.dp
+  val PlayerTripleItemWidth = 120.dp
+  val PlayerTripleItemHeight = 96.dp
+  val PlayerTripleIconSize = 34.dp
+  val PlayerTripleChargeRingSize = 84.dp
+  val PlayerTripleChargeRingStroke = 3.dp
   val PlayerPauseIndicatorSize = 96.dp
   val PlayerTouchEdgeSwipeWidth = 80.dp
   val PlayerTouchBottomGestureIgnoreHeight = 44.dp
@@ -311,6 +319,10 @@ object BiliMotion {
   const val PlayerControlsAutoHideMs = 4_000L
   const val PlayerProgressUpdateMs = 500L
   const val PlayerSeekPreviewAutoCommitMs = 1_200L
+  // vc149 三连：进入长按判定 / 充能转圈时长 / 结果提示停留
+  const val PlayerTripleHoldMs = 380L
+  const val PlayerTripleChargeMs = 1_200L
+  const val PlayerTripleNoticeMs = 2_400L
   const val PlayerClockUpdateMs = 30_000L
   const val TouchPullRefreshSpinnerRotationMs = 720
   const val PlaybackHeroTransitionMs = 500

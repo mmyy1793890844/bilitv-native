@@ -16,6 +16,7 @@ import com.kirin.bilitv.core.player.DanmakuSettingsStore
 import com.kirin.bilitv.core.player.PlaybackProgressStore
 import com.kirin.bilitv.core.player.PlaybackRepository
 import com.kirin.bilitv.core.settings.AppSettingsStore
+import com.kirin.bilitv.core.social.VideoInteractionRepository
 import com.kirin.bilitv.core.storage.SearchHistoryStore
 import com.kirin.bilitv.core.storage.SessionStore
 import com.kirin.bilitv.core.storage.WbiKeyStore
@@ -74,6 +75,13 @@ class AppContainer(context: Context) {
     )
   }
   val danmakuSettingsStore: DanmakuSettingsStore by lazy { DanmakuSettingsStore(appContext) }
+  // vc149：三连（点赞/投币/收藏）走真实账号接口，全局单例、带 aid 与默认收藏夹缓存。
+  val videoInteractionRepository: VideoInteractionRepository by lazy {
+    VideoInteractionRepository(
+      apiClient = apiClient,
+      sessionStore = sessionStore,
+    )
+  }
   // vc143：直播页与直播播放页共用同一个 LiveRepository（弹幕 token 需要 WBI 签名）。
   val liveRepository: LiveRepository by lazy {
     LiveRepository(

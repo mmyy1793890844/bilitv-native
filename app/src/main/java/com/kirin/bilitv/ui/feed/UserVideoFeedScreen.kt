@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.model.VideoSummary
@@ -103,6 +104,11 @@ internal fun HistoryFeedScreen(
   onRestoreFocusHandled: (Int) -> Unit,
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
+  // vc149：历史页并入「历史/热门/收藏」板块后，顶部被页内标签栏占住，
+  // 网格顶距与「首行按上返回标签栏」交给板块层注入；单独使用时保持原有默认值。
+  onMoveUpFromFirstRow: () -> Boolean = { true },
+  topPadding: Dp = BiliSizing.HomeVideoGridTopPadding + BiliSizing.HomeVideoGridTopBleed,
+  topBleed: Dp = BiliSizing.HomeVideoGridTopBleed,
 ) {
   if (!isLoggedIn) {
     FeedStatusScreen(message = stringResource(R.string.history_signed_out))
@@ -150,11 +156,14 @@ internal fun HistoryFeedScreen(
     },
     onMoveLeftToNav = onMoveLeftToNav,
     onVideoSelected = onVideoSelected,
+    onMoveUpFromFirstRow = onMoveUpFromFirstRow,
+    topPadding = topPadding,
+    topBleed = topBleed,
   )
 }
 
 @Composable
-private fun UserFeedContent(
+internal fun UserFeedContent(
   state: UserFeedState,
   emptyMessage: String,
   failedMessage: @Composable (String) -> String,
@@ -170,6 +179,9 @@ private fun UserFeedContent(
   onRefresh: () -> Unit,
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
+  onMoveUpFromFirstRow: () -> Boolean = { true },
+  topPadding: Dp = BiliSizing.HomeVideoGridTopPadding + BiliSizing.HomeVideoGridTopBleed,
+  topBleed: Dp = BiliSizing.HomeVideoGridTopBleed,
 ) {
   when (state) {
     UserFeedState.Loading -> VideoGridSkeleton()
@@ -194,12 +206,15 @@ private fun UserFeedContent(
       onRefresh = onRefresh,
       onMoveLeftToNav = onMoveLeftToNav,
       onVideoSelected = onVideoSelected,
+      onMoveUpFromFirstRow = onMoveUpFromFirstRow,
+      topPadding = topPadding,
+      topBleed = topBleed,
     )
   }
 }
 
 @Composable
-private fun UserFeedGrid(
+internal fun UserFeedGrid(
   videos: List<VideoSummary>,
   cardMode: VideoCardMode,
   firstItemFocusRequester: FocusRequester,
@@ -211,6 +226,9 @@ private fun UserFeedGrid(
   onRefresh: () -> Unit,
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
+  onMoveUpFromFirstRow: () -> Boolean = { true },
+  topPadding: Dp = BiliSizing.HomeVideoGridTopPadding + BiliSizing.HomeVideoGridTopBleed,
+  topBleed: Dp = BiliSizing.HomeVideoGridTopBleed,
 ) {
   HomeVideoGridLite(
     videos = videos,
@@ -225,10 +243,11 @@ private fun UserFeedGrid(
     onMoveLeftToNav = onMoveLeftToNav,
     onVideoSelected = onVideoSelected,
     keyFactory = { index, video -> video.userFeedKey(index) },
+    onMoveUpFromFirstRow = onMoveUpFromFirstRow,
     // vc146 Bug4：历史页与主页共用同一套焦点样式和边距 token
     // （HomeVideoGridLite + HomeVideoGridTopPadding/TopBleed），焦点环位置与主页对齐。
-    topPadding = BiliSizing.HomeVideoGridTopPadding + BiliSizing.HomeVideoGridTopBleed,
-    topBleed = BiliSizing.HomeVideoGridTopBleed,
+    topPadding = topPadding,
+    topBleed = topBleed,
     horizontalPadding = BiliSizing.VideoGridHorizontalPadding,
   )
 }

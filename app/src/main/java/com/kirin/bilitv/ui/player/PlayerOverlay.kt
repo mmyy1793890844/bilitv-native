@@ -94,6 +94,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class PlayerControl {
+  // vc149：点赞键放在控制栏最左（离进度条最近，按一次 RIGHT 就到），短按点赞 / 长按拉三连菜单。
+  Like,
   Episodes,
   Up,
   Related,
@@ -138,6 +140,7 @@ internal fun BoxScope.PlayerTvChrome(
   showClock: Boolean,
   clockText: String,
   showMiniProgressBar: Boolean,
+  tripleActions: PlayerTripleActions,
 ) {
   if (controlsVisible) {
     PlayerTopOverlay(
@@ -160,6 +163,7 @@ internal fun BoxScope.PlayerTvChrome(
       danmakuSettings = danmakuSettings,
       onlineCountText = onlineCountText,
       currentCodecText = currentCodecText,
+      tripleActions = tripleActions,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
   } else {
@@ -172,6 +176,9 @@ internal fun BoxScope.PlayerTvChrome(
       showMiniProgressBar = showMiniProgressBar,
     )
   }
+  // vc149：三连菜单 / 结果提示独立于控制栏显隐——三连成功后面板会收起并恢复播放，
+  // 提示仍要留在画面上，所以放在 if 之外。
+  PlayerTripleOverlay(tripleActions)
 }
 
 @Composable
@@ -873,6 +880,7 @@ private fun PlayerBottomOverlay(
   danmakuSettings: DanmakuSettings,
   onlineCountText: String,
   currentCodecText: String,
+  tripleActions: PlayerTripleActions,
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -917,11 +925,29 @@ private fun PlayerBottomOverlay(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       PlayerControl.entries.forEachIndexed { index, control ->
-        PlayerIconButton(
-          iconRes = control.iconRes,
-          contentDescription = stringResource(control.labelRes),
-          focused = !progressFocused && focusedControl == control,
-        )
+        if (control == PlayerControl.Like) {
+          // vc149：点赞键单独一套观感——点赞后图标转粉，长按充能时按钮外圈转圈。
+          Box(contentAlignment = Alignment.Center) {
+            PlayerIconButton(
+              iconRes = control.iconRes,
+              contentDescription = stringResource(control.labelRes),
+              focused = !progressFocused && focusedControl == control,
+              tint = if (tripleActions.liked) BiliColors.BiliPink else BiliColors.TextPrimary,
+            )
+            if (tripleActions.charging) {
+              TripleChargeRing(
+                progress = tripleActions.chargeProgress,
+                modifier = Modifier.size(BiliSizing.PlayerControlIconButtonSize),
+              )
+            }
+          }
+        } else {
+          PlayerIconButton(
+            iconRes = control.iconRes,
+            contentDescription = stringResource(control.labelRes),
+            focused = !progressFocused && focusedControl == control,
+          )
+        }
         if (index != PlayerControl.entries.lastIndex) {
           Spacer(modifier = Modifier.width(BiliSpacing.Xl))
         }
@@ -943,6 +969,7 @@ private fun PlayerIconButton(
   @DrawableRes iconRes: Int,
   contentDescription: String,
   focused: Boolean,
+  tint: Color = BiliColors.TextPrimary,
 ) {
   val shape = RoundedCornerShape(BiliRadius.Card)
   Box(
@@ -959,7 +986,7 @@ private fun PlayerIconButton(
     Icon(
       painter = painterResource(iconRes),
       contentDescription = contentDescription,
-      tint = BiliColors.TextPrimary,
+      tint = tint,
       modifier = Modifier.size(BiliSizing.PlayerControlIconSize),
     )
   }
@@ -2581,6 +2608,7 @@ private fun progressFraction(positionMs: Long, durationMs: Long): Float {
 private val PlayerControl.iconRes: Int
   @DrawableRes
   get() = when (this) {
+    PlayerControl.Like -> R.drawable.ic_player_like
     PlayerControl.Episodes -> R.drawable.ic_player_playlist
     PlayerControl.Up -> R.drawable.ic_nav_account
     PlayerControl.Related -> R.drawable.ic_player_related
@@ -2589,6 +2617,7 @@ private val PlayerControl.iconRes: Int
 
 private val PlayerControl.labelRes: Int
   get() = when (this) {
+    PlayerControl.Like -> R.string.player_control_like
     PlayerControl.Episodes -> R.string.player_control_episodes
     PlayerControl.Up -> R.string.player_control_up
     PlayerControl.Related -> R.string.player_control_related

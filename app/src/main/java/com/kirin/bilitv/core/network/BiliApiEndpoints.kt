@@ -56,5 +56,14 @@ object BiliApiEndpoints {
   const val PgcSeasonIndex = "$ApiBase/pgc/season/index/result"
   const val PgcSeasonDetail = "$ApiBase/pgc/view/web/season"
 
+  // ---- 播放页三连 / 历史收藏板块（vc149）----
+  // 点赞、投币、收藏都是真实账号行为，全部要求 SESSDATA + bili_jct(csrf) 登录态。
+  const val ArchiveRelation = "$ApiBase/x/web-interface/archive/relation"
+  const val ArchiveLike = "$ApiBase/x/web-interface/archive/like"
+  const val ArchiveCoinAdd = "$ApiBase/x/web-interface/coin/add"
+  const val FavFolderList = "$ApiBase/x/v3/fav/folder/created/list-all"
+  const val FavResourceDeal = "$ApiBase/x/v3/fav/resource/deal"
+  const val FavResourceList = "$ApiBase/x/v3/fav/resource/list"
+
   fun legacyDanmaku(cid: Long): String = "$CommentBase/$cid.xml"
 }
