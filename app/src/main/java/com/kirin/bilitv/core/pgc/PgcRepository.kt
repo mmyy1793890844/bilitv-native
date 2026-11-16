@@ -102,17 +102,23 @@ internal class PgcRepository(
     return archive.copy(cid = data.long("cid"))
   }
 
-  /** 漫剧行：项目已有的 search/type（wbi 签名），按发布时间取 20 条 UGC。 */
-  suspend fun searchManju(keyword: String): PgcSearchResult {
-    if (keyword.isBlank()) return PgcSearchResult(code = -1, message = "blank keyword", videos = emptyList())
+  /**
+   * 漫剧行：走 B 站 PGC 媒体搜索（`search_type=media_bangumi`），拿到的是番剧/国创那种 season 条目，
+   * 例如「元尊 动态漫」「斗破苍穹 动态漫」，不是 UGC 视频搜索里混进来的真人竖屏短剧。
+   * 标题里带 `<em class="keyword">` 高亮标签，需要剥掉再展示。
+   */
+  suspend fun searchBangumi(keyword: String): PgcSearchResult {
+    if (keyword.isBlank()) {
+      return PgcSearchResult(code = -1, message = "blank keyword", keyword = keyword, seasons = emptyList())
+    }
 
     val sessData = sessionStore.sessData.first()
     val keys = runCatching { wbiKeyRepository.ensureKeys(sessData) }.getOrNull()
     val params = mutableMapOf(
       "keyword" to keyword,
-      "search_type" to "video",
+      "search_type" to "media_bangumi",
       "page" to "1",
-      "pagesize" to PageSize.toString(),
+      "page_size" to PageSize.toString(),
       "order" to "pubdate",
     )
     val signedParams = if (keys != null) {
@@ -129,14 +135,33 @@ internal class PgcRepository(
 
     val code = root.int("code")
     val message = root.string("message")
-    val videos = (root.obj("data")?.get("result") as? JsonArray)
+    val seasons = (root.obj("data")?.get("result") as? JsonArray)
       .orEmpty()
       .mapNotNull { it.asObjectOrNull() }
-      .filter { it.string("bvid").isNotBlank() }
-      .map(VideoSummaryMappers::fromSearch)
+      .mapNotNull { item ->
+        val seasonId = item.long("season_id")
+        if (seasonId <= 0L) return@mapNotNull null
+        val title = item.string("title").stripHtmlTags()
+        if (title.isBlank()) return@mapNotNull null
+        PgcSeasonCard(
+          seasonId = seasonId,
+          epId = 0L,
+          // 这些条目本质是番剧/国创区的「动态漫」季，按番剧处理即可走 season 详情 → episodes。
+          seasonType = 1,
+          title = title,
+          cover = normalizeCover(item.string("cover")),
+          indexShow = item.string("index_show"),
+          badge = item.string("badge"),
+          score = item.string("score"),
+          order = item.string("styles"),
+          link = "https://www.bilibili.com/bangumi/play/ss$seasonId",
+        )
+      }
 
-    return PgcSearchResult(code = code, message = message, videos = videos)
+    return PgcSearchResult(code = code, message = message, keyword = keyword, seasons = seasons)
   }
+
+  private fun String.stripHtmlTags(): String = replace(Regex("<[^>]*>"), "").trim()
 
   private fun JsonObject.toSeasonCard(seasonType: Int): PgcSeasonCard? {
     val seasonId = long("season_id")

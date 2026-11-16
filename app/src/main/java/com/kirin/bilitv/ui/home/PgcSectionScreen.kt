@@ -103,10 +103,15 @@ internal fun PgcSectionScreen(
   onBackToHeader: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
 ) {
-  val rows = section.pgcRows ?: return
+  val baseRows = section.pgcRows ?: return
   val allStates by viewModel.states.collectAsState()
   val sectionState = allStates[section.key]
-  val rowStates = sectionState?.rowStates ?: rows.associateWith { PgcRowState.Loading }
+  val rawRowStates = sectionState?.rowStates ?: baseRows.associateWith { PgcRowState.Loading }
+  // vc148 问题B：漫剧行两次关键词都空时整行隐藏（不留空行、不显示「暂无内容」占位）。
+  val rows = baseRows.filterNot { row ->
+    row == PgcRowType.Manju && rawRowStates[row] is PgcRowState.Empty
+  }
+  val rowStates = rawRowStates
 
   androidx.compose.runtime.LaunchedEffect(section, viewModel) {
     viewModel.ensureLoaded(section)

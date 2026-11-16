@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -191,16 +192,14 @@ internal fun LiveHomeScreen(
     }
   }
 
-  // vc147 问题2：上移必须「一次一块」，不再按 cellCount 跳过整块。
-  //   vc146 的 while 循环会在「推荐主播」暂时 0 格（还在加载/未登录）时直接跳过它落到「关注主播」，
-  //   用户看到的就是分类 → 关注，中间那块被吃掉；另外分类详情态按上也没有先退回网格的分支。
+  // vc147 问题2 / vc148 问题A：上移必须「一次一块」且第一下就生效。
   fun moveBlock(direction: Int): Boolean {
-    // 分类详情态：上键先退回分类网格，仍然停在「分类」这一块，不跨块。
+    // 分类详情态：上键 = 先退出详情，并且同一次按键就把块上移到「推荐主播」。
+    // 之前只 closeArea() 就 return，详情收起后画面几乎不变（尤其页面滚到底时），
+    // 用户会认为「第一次上键被吃掉」，第二下才看到块切换。
     if (direction < 0 && areaDetail) {
       viewModel.closeArea()
       areaIndex = 0
-      scrollBlockIntoView(BlockAreas)
-      return true
     }
     if (direction < 0 && selectedBlock == BlockFollowing) {
       onBackToHeader()
@@ -233,12 +232,14 @@ internal fun LiveHomeScreen(
     if (DiagLiveHomeLogs) {
       android.util.Log.i(
         DiagLiveHomeTag,
-        "moveBlock dir=$direction from=$selectedBlock target=$target tops=${blockTops.joinToString(",")} heights=${blockHeights.joinToString(",")} counts=${cellCount(0)},${cellCount(1)},${cellCount(2)} cur=${pageScrollState.value} max=${pageScrollState.maxValue} vp=$viewportHeightPx focused=$pageFocused",
+        "moveBlock dir=$direction from=${selectedBlock - direction} target=$target tops=${blockTops.joinToString(",")} heights=${blockHeights.joinToString(",")} counts=${cellCount(0)},${cellCount(1)},${cellCount(2)} cur=${pageScrollState.value} max=${pageScrollState.maxValue} vp=$viewportHeightPx focused=$pageFocused",
       )
     }
-    // vc146 Bug2：直接按测得的块位置算滚动目标，滚完再把当前卡片的行做一次兜底校准。
-    scrollBlockIntoView(target)
+    // vc148 问题A：等一帧让「详情收起 / 块高度变化」先落到布局，再按新测得的块位置滚动；
+    // 原来同步 scroll 用的是上一帧的 blockTops/blockHeights，详情态切换时会算出 0 位移。
     scope.launch {
+      withFrameNanos { }
+      scrollBlockIntoView(target)
       kotlinx.coroutines.delay(260)
       scrollBlockIntoView(selectedBlock)
     }
@@ -249,7 +250,10 @@ internal fun LiveHomeScreen(
   // 用这个 tick 让页面自己再往下切一块，做到「第一次按下键就滚到推荐主播」。
   LaunchedEffect(enterDownTick) {
     if (enterDownTick > 0) {
-      moveBlock(1)
+      // vc148 问题A：只有仍停在第一块时才补这一下「进页下移」。
+      // 若用户从顶部栏下来后已经自己按了上/下键，这个迟到的 tick 会把刚移好的块再推回去，
+      // 表现就是「第一次上键被吃掉」。
+      if (selectedBlock == BlockFollowing) moveBlock(1)
       onEnterDownHandled()
     }
   }

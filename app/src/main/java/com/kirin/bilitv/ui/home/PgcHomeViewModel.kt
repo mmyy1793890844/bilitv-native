@@ -13,6 +13,7 @@ import com.kirin.bilitv.core.pgc.PgcApiException
 import com.kirin.bilitv.core.pgc.PgcCardItem
 import com.kirin.bilitv.core.pgc.PgcRepository
 import com.kirin.bilitv.core.pgc.PgcRowType
+import com.kirin.bilitv.core.pgc.PgcSearchResult
 import com.kirin.bilitv.core.pgc.pgcRows
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -40,6 +41,11 @@ internal data class PgcSectionUiState(
   /** 漫剧搜索的诊断值，仅用于报告核对（不进 UI）。 */
   val manjuSearchCode: Int? = null,
   val manjuSearchCount: Int = 0,
+  val manjuSearchKeyword: String = "",
+  /** 第一关键词为空时的兜底（keyword=动态漫）诊断值。 */
+  val manjuFallbackCode: Int? = null,
+  val manjuFallbackCount: Int = 0,
+  val manjuFallbackKeyword: String = "",
 )
 
 internal class PgcHomeViewModel(
@@ -72,6 +78,10 @@ internal class PgcHomeViewModel(
         selectedIndex = current?.selectedIndex ?: 0,
         manjuSearchCode = current?.manjuSearchCode,
         manjuSearchCount = current?.manjuSearchCount ?: 0,
+        manjuSearchKeyword = current?.manjuSearchKeyword.orEmpty(),
+        manjuFallbackCode = current?.manjuFallbackCode,
+        manjuFallbackCount = current?.manjuFallbackCount ?: 0,
+        manjuFallbackKeyword = current?.manjuFallbackKeyword.orEmpty(),
       )
     )
 
@@ -160,20 +170,38 @@ internal class PgcHomeViewModel(
       val next = try {
         when {
           row.isSearchRow -> {
-            val result = repository.searchManju(ManjuKeyword)
+            // vc148 问题B：先 keyword=漫剧；code≠0 或 0 条时再退 keyword=动态漫。
+            // 两者都空才算 Empty（页面会把这行整行隐藏，不留空行）。
+            val primary = repository.searchBangumi(ManjuKeyword)
             updateSection(section) {
               it.copy(
-                manjuSearchCode = result.code,
-                manjuSearchCount = result.videos.size,
+                manjuSearchCode = primary.code,
+                manjuSearchCount = primary.seasons.size,
+                manjuSearchKeyword = primary.keyword,
               )
             }
+            var chosen = primary
+            var fallback: PgcSearchResult? = null
+            if (primary.code != 0 || primary.seasons.isEmpty()) {
+              fallback = repository.searchBangumi(ManjuFallbackKeyword)
+              updateSection(section) {
+                it.copy(
+                  manjuFallbackCode = fallback.code,
+                  manjuFallbackCount = fallback.seasons.size,
+                  manjuFallbackKeyword = fallback.keyword,
+                )
+              }
+              if (fallback.code == 0 && fallback.seasons.isNotEmpty()) {
+                chosen = fallback
+              }
+            }
             when {
-              result.code != 0 -> PgcRowState.Failed(
+              chosen.code != 0 -> PgcRowState.Failed(
                 messageRes = R.string.pgc_failed,
-                detail = "code=${result.code}",
+                detail = "code=${chosen.code}",
               )
-              result.videos.isEmpty() -> PgcRowState.Empty
-              else -> PgcRowState.Ready(result.videos.take(RowItemCount).map(PgcCardItem::fromVideo))
+              chosen.seasons.isEmpty() -> PgcRowState.Empty
+              else -> PgcRowState.Ready(chosen.seasons.take(RowItemCount).map(PgcCardItem::fromSeason))
             }
           }
           else -> {
@@ -216,6 +244,7 @@ internal class PgcHomeViewModel(
     private const val RowItemCount = 20
     private const val ShortPlaySeasonType = 8
     private const val ManjuKeyword = "漫剧"
+    private const val ManjuFallbackKeyword = "动态漫"
 
     fun factory(repository: PgcRepository): ViewModelProvider.Factory {
       return viewModelFactory {
