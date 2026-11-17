@@ -28,8 +28,8 @@ android {
     applicationId = "com.kirin.bilitv"
     minSdk = 23
     targetSdk = 36
-    versionCode = 150
-    versionName = "1.0.50"
+    versionCode = 155
+    versionName = "1.0.55"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     ndk {

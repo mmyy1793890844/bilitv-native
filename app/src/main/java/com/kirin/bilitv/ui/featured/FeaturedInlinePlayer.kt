@@ -31,6 +31,7 @@ import com.kirin.bilitv.core.app.isIdleForBackgroundRelease
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.player.BiliMediaDataSourceFactory
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
+import com.kirin.bilitv.core.player.PlaybackInfo
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.player.PlaybackRepository
 import com.kirin.bilitv.core.player.PlaybackRequest
@@ -59,6 +60,8 @@ internal class FeaturedPlayerHandle {
   val resolvedCidState = mutableLongStateOf(0L)
   /** 视频真实分辨率（0,0 表示还没解出），用于按片源宽高比自适应容器。 */
   val videoSizeState = mutableStateOf(IntSize.Zero)
+  /** 当前这片的取流结果（清晰度候选、已选档），精选信息层的清晰度面板要用它。 */
+  val infoState = mutableStateOf<PlaybackInfo?>(null)
 }
 
 /**
@@ -83,6 +86,8 @@ internal fun FeaturedInlinePlayer(
   onStateText: (String) -> Unit = {},
   onCidResolved: (Long) -> Unit = {},
   onVideoStarted: () -> Unit = {},
+  /** vc151：精选信息层里临时选的清晰度（只在本条/本次生效，绝不写用户画质偏好）。 */
+  qualityOverrideId: Int? = null,
 ) {
   val context = LocalContext.current
   // A6：与全屏用同一套 LoadControl（此前默认 15/50/2.5s，两边行为不一致）。
@@ -92,6 +97,8 @@ internal fun FeaturedInlinePlayer(
     ExoPlayer.Builder(context).setLoadControl(createTvPlaybackLoadControl()).build()
   }
   var pendingManualNext by remember { mutableStateOf(false) }
+  /** 已装载的 bvid：用来区分「换片」（进度归零）和「只换清晰度」（保留进度）。 */
+  var loadedBvid by remember { mutableStateOf("") }
   // 诊断：起播耗时（prepare → 首帧）。仅 logcat，无可见行为。
   var lastPrepareAtMs by remember { mutableLongStateOf(0L) }
   val latestAutoNext by rememberUpdatedState(onAutoNext)
@@ -189,10 +196,16 @@ internal fun FeaturedInlinePlayer(
     }
   }
 
-  LaunchedEffect(player, video.bvid, codecPreference, qualityPreference) {
-    pendingManualNext = false
-    handle.endedPendingConfirm.value = false
-    handle.resolvedCidState.value = 0L
+  LaunchedEffect(player, video.bvid, codecPreference, qualityPreference, qualityOverrideId) {
+    // vc151：换清晰度同一条片不能跳回 0 秒；换片才重置进度与手动确认状态。
+    val sameVideo = loadedBvid == video.bvid
+    val resumePositionMs = if (sameVideo) player.currentPosition.coerceAtLeast(0L) else 0L
+    if (!sameVideo) {
+      pendingManualNext = false
+      handle.endedPendingConfirm.value = false
+      handle.resolvedCidState.value = 0L
+      handle.infoState.value = null
+    }
     // 换片不清空播放器、不 stop()：旧片暂停后 last frame 留在 SurfaceView 上，
     // 等新源 onRenderedFirstFrame 才换画面，避免 stop()+clearMediaItems() 把 surface 清成黑帧（切条黑闪）。
     if (player.isPlaying) {
@@ -209,7 +222,11 @@ internal fun FeaturedInlinePlayer(
     latestCidResolved(inlineCid)
     val info = runCatching {
       playbackRepository.getPlaybackInfo(
-        request = video.toInlinePlaybackRequest(cid = inlineCid),
+        request = video.toInlinePlaybackRequest(cid = inlineCid).copy(
+          preferredQualityId = qualityOverrideId,
+          startPositionMs = 0L,
+          forceStartPosition = true,
+        ),
         codecPreference = codecPreference,
         qualityPreference = qualityPreference,
       )
@@ -227,12 +244,17 @@ internal fun FeaturedInlinePlayer(
       ),
     ).createMediaSource(buildDashMediaItem(info))
     player.setMediaSource(mediaSource)
+    if (resumePositionMs > 0L) {
+      player.seekTo(resumePositionMs)
+    }
     lastPrepareAtMs = SystemClock.elapsedRealtime()
     if (DiagPlayerLogs) {
       Log.i(DiagPlayerLogTag, "prepare bvid=${video.bvid} q=${info.selectedQuality.description} t=$lastPrepareAtMs ms")
     }
     player.prepare()
     player.play()
+    handle.infoState.value = info
+    loadedBvid = video.bvid
     onStateText(info.selectedQuality.description)
   }
 

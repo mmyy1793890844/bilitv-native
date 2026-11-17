@@ -30,6 +30,15 @@ internal fun JsonObject.boolean(name: String): Boolean {
   return this[name]?.jsonPrimitive?.booleanOrNull ?: false
 }
 
+/**
+ * vc151：B 站同一字段会在接口间漂移（`like` 既可能是 true/false，也可能是 1/0）。
+ * 只按布尔解析会把 1 读成 false，于是「已点赞」永远回显不出来、取消点赞实际发出的是 like=1。
+ */
+internal fun JsonObject.boolish(name: String): Boolean {
+  val primitive = this[name]?.jsonPrimitive ?: return false
+  return primitive.booleanOrNull ?: ((primitive.intOrNull ?: 0) != 0)
+}
+
 internal fun JsonObject.obj(name: String): JsonObject? {
   return this[name]?.asObjectOrNull()
 }

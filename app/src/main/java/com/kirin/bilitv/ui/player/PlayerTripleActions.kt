@@ -30,14 +30,15 @@ internal data class TripleNotice(
 )
 
 /**
- * vc149 播放页三连的交互状态机（TV 遥控器 + 触摸共用）。
+ * 播放页三连的交互状态机（TV 遥控器 + 触摸共用）。
  *
  * 手势约定（对齐主人原话）：
  * - 短按点赞键：直接点赞 / 取消点赞，不动播放；
  * - 长按点赞键：先弹出三连菜单并暂停播放，继续按住则在点赞项上转圈充能，
  *   转满触发「点赞 + 投币 1 + 收藏」；未转满松手 = 充能退回、菜单保留，不留半成功状态；
- * - 菜单内：左=点赞、中=投币、右=收藏；投币默认 1 枚、再按一次加到 2 枚；
- *   收藏项光标一到位就收藏。
+ * - 菜单内：左=点赞、中=投币、右=收藏；**三项都可再按一次取消**（vc151：
+ *   原来收藏光标一到位就自动收、且已赞/已藏时只弹提示不回滚，主人要的是能取消）；
+ *   投币仍是最多 2 枚，每按一次加 1 枚。
  */
 internal class PlayerTripleActions(
   private val context: android.content.Context,
@@ -70,6 +71,8 @@ internal class PlayerTripleActions(
   private var noticeJob: Job? = null
   private var holdJob: Job? = null
   private var longPressed = false
+  private var tripleChargedNow = false
+  private var menuPressStarted = false
   private var shortLikeArmed = false
 
   val charging: Boolean get() = chargeProgress >= 0f
@@ -84,10 +87,15 @@ internal class PlayerTripleActions(
     if (menuVisible) {
       if (menuIndex == TripleMenuLikeIndex) {
         longPressed = true
+        // vc151：菜单里的点赞项也要能「按一下就切换」，所以先记一次短按判定；
+        // 按住满充能时间才转成三连（转满后松手不再补一次取消）。
+        menuPressStarted = true
+        tripleChargedNow = false
         startCharge()
       }
       return
     }
+    menuPressStarted = false
     // 遥控器长按会持续重复发 KeyDown；已经在计时就不再重启，否则 380ms 永远凑不满。
     if (holdJob?.isActive == true) return
     shortLikeArmed = armShortLike
@@ -106,8 +114,18 @@ internal class PlayerTripleActions(
     holdJob?.cancel()
     holdJob = null
     if (menuVisible) {
+      val charged = tripleChargedNow
+      val pressedInsideMenu = menuPressStarted
+      tripleChargedNow = false
+      menuPressStarted = false
       if (chargeProgress >= 0f) cancelCharge()
       longPressed = false
+      // vc151：菜单内点赞项短按 = 点赞/取消点赞（主人要的「再按一次取消」）。
+      // 只有「按下时菜单已经开着」才算菜单内短按；靠长按把菜单顶出来的那一次松手不算，
+      // 否则长按开菜单会顺手把点赞也点掉。已转满充能的那次松手同样不补切换。
+      if (pressedInsideMenu && !charged && menuIndex == TripleMenuLikeIndex) {
+        toggleLike()
+      }
       return
     }
     val wasLong = longPressed
@@ -166,6 +184,8 @@ internal class PlayerTripleActions(
     chargeProgress = TripleChargeIdle
     menuIndex = TripleMenuLikeIndex
     menuVisible = true
+    menuPressStarted = false
+    tripleChargedNow = false
     resumeAfterMenu = isPlaying()
     if (resumeAfterMenu) pausePlayback()
   }
@@ -183,9 +203,6 @@ internal class PlayerTripleActions(
   fun onMenuMove(delta: Int) {
     if (!menuVisible) return
     menuIndex = (menuIndex + delta).coerceIn(0, TripleMenuCount - 1)
-    if (menuIndex == TripleMenuFavoriteIndex) {
-      autoFavoriteOnFocus()
-    }
   }
 
   /** 短按点赞键（菜单未打开时）：直接点赞 / 取消点赞。 */
@@ -212,21 +229,13 @@ internal class PlayerTripleActions(
     }
   }
 
-  /** 菜单内确认：点赞项走点赞，投币项投 1 枚（最多 2 枚），收藏项补收藏。 */
+  /** 菜单内确认：点赞/收藏都是「按一次切换」，投币每次 +1 枚（最多 2 枚）。 */
   fun activateMenuItem() {
     if (!menuVisible) return
     when (menuIndex) {
-      TripleMenuLikeIndex -> if (liked) {
-        showNotice(R.string.player_triple_liked)
-      } else {
-        toggleLike()
-      }
+      TripleMenuLikeIndex -> toggleLike()
       TripleMenuCoinIndex -> dropCoin()
-      TripleMenuFavoriteIndex -> if (favorited) {
-        showNotice(R.string.player_triple_fav_exists)
-      } else {
-        favoriteNow()
-      }
+      TripleMenuFavoriteIndex -> toggleFavorite()
     }
   }
 
@@ -246,19 +255,38 @@ internal class PlayerTripleActions(
         coinCount = min(coinCount + 1, 2)
         showNotice(R.string.player_triple_coin_ok, coinCount)
       }.onFailure { error ->
+        // 服务端说「已到上限」时把本地计数补齐，避免下一次又白打一次接口。
+        if ((error as? VideoInteractionException)?.code == CoinLimitCode) {
+          coinCount = 2
+        }
         showNotice(error.noticeFor())
       }
     }
   }
 
-  private fun autoFavoriteOnFocus() {
-    if (favorited || busy) return
-    favoriteNow()
+  /** 收藏 / 取消收藏：菜单里再按一次就取消，不再只弹「已收藏」。 */
+  fun toggleFavorite() {
+    if (busy) return
+    val target = bvid
+    if (target.isBlank()) return
+    busy = true
+    scope.launch {
+      val wantFavorited = !favorited
+      val result = runCatching { repository.setFavorite(target, wantFavorited) }
+      busy = false
+      result.onSuccess {
+        favorited = wantFavorited
+        showNotice(if (wantFavorited) R.string.player_triple_fav_ok else R.string.player_triple_unfavorited)
+      }.onFailure { error ->
+        showNotice(error.noticeFor())
+      }
+    }
   }
 
   fun favoriteNow() {
+    if (busy) return
     val target = bvid
-    if (target.isBlank() || busy) return
+    if (target.isBlank()) return
     busy = true
     scope.launch {
       val result = runCatching { repository.setFavorite(target, true) }
@@ -287,6 +315,7 @@ internal class PlayerTripleActions(
       }
       if (chargeProgress >= 1f) {
         chargeProgress = TripleChargeIdle
+        tripleChargedNow = true
         tripleNow()
       }
     }
@@ -309,41 +338,41 @@ internal class PlayerTripleActions(
     cancelCharge()
     busy = true
     scope.launch {
-      val done = mutableListOf<String>()
-      val failed = mutableListOf<String>()
-      if (liked) {
-        done.add(context.getString(R.string.player_control_like))
-      } else {
-        runCatching { repository.setLike(target, true) }
-          .onSuccess { liked = true; done.add(context.getString(R.string.player_control_like)) }
-          .onFailure { failed.add(context.getString(R.string.player_control_like)) }
-      }
-      if (coinCount >= 1) {
-        done.add(context.getString(R.string.player_triple_coin))
-      } else {
-        runCatching { repository.addCoin(target, 1) }
-          .onSuccess { coinCount = 1; done.add(context.getString(R.string.player_triple_coin)) }
-          .onFailure { failed.add(context.getString(R.string.player_triple_coin)) }
-      }
-      if (favorited) {
-        done.add(context.getString(R.string.player_triple_favorite))
-      } else {
-        runCatching { repository.setFavorite(target, true) }
-          .onSuccess { favorited = true; done.add(context.getString(R.string.player_triple_favorite)) }
-          .onFailure { failed.add(context.getString(R.string.player_triple_favorite)) }
-      }
+      val result = runCatching { repository.tripleLike(target) }
       busy = false
-      when {
-        failed.isEmpty() -> {
-          showNotice(R.string.player_triple_ok)
-          closeMenu()
+      result.onSuccess { triple ->
+        // vc154：一次请求拿到三项真实结果，本地状态直接跟服务端对齐。
+        if (triple.liked) liked = true
+        if (triple.coinCount > 0) {
+          coinCount = triple.coinCount.coerceIn(0, 2)
+        } else if (triple.coined) {
+          coinCount = maxOf(coinCount, 1)
         }
-        done.isEmpty() -> showNotice(R.string.player_triple_failed, failed.joinToString("、"))
-        else -> showNotice(
-          R.string.player_triple_partial,
-          done.joinToString("+"),
-          failed.joinToString("、"),
-        )
+        if (triple.favorited) favorited = true
+        val done = buildList {
+          if (triple.liked || liked) add(context.getString(R.string.player_control_like))
+          if (triple.coined || coinCount > 0) add(context.getString(R.string.player_triple_coin))
+          if (triple.favorited || favorited) add(context.getString(R.string.player_triple_favorite))
+        }
+        val failed = buildList {
+          if (!triple.liked && !liked) add(context.getString(R.string.player_control_like))
+          if (!triple.coined && coinCount <= 0) add(context.getString(R.string.player_triple_coin))
+          if (!triple.favorited && !favorited) add(context.getString(R.string.player_triple_favorite))
+        }
+        when {
+          failed.isEmpty() -> {
+            showNotice(R.string.player_triple_ok)
+            closeMenu()
+          }
+          done.isEmpty() -> showNotice(R.string.player_triple_failed, failed.joinToString("、"))
+          else -> showNotice(
+            R.string.player_triple_partial,
+            done.joinToString("+"),
+            failed.joinToString("、"),
+          )
+        }
+      }.onFailure { error ->
+        showNotice(error.noticeFor())
       }
     }
   }
@@ -355,16 +384,18 @@ internal class PlayerTripleActions(
 
   private companion object {
     const val TripleChargeFrameMs = 32L
+    const val CoinLimitCode = 34005
   }
 }
 
 /** B 站错误码 → 提示文案（全部走 strings.xml，不拼内部信息）。 */
 @StringRes
 internal fun Throwable.noticeRes(): Int = when (this) {
-  is VideoInteractionException -> when (code) {
-    -101, -111 -> R.string.player_triple_error_login
-    34005 -> R.string.player_triple_error_coin_limit
-    -400, -403 -> R.string.player_triple_error_rejected
+  is VideoInteractionException -> when {
+    code == -101 || code == -111 -> R.string.player_triple_error_login
+    code == 34005 -> R.string.player_triple_error_coin_limit
+    code == -412 || code == -352 || code == -799 || code == -509 || code == -400 || code == -403 ->
+      R.string.player_triple_error_rejected
     else -> R.string.player_triple_error_generic
   }
   else -> R.string.player_triple_error_generic

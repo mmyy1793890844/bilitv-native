@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.image.BiliImageSizing
@@ -74,11 +76,14 @@ import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.i18n.convertChineseText
 import com.kirin.bilitv.ui.player.MiniProgressBar
 import com.kirin.bilitv.ui.player.PlayerDanmakuLayer
+import com.kirin.bilitv.ui.player.PlayerPanel
+import com.kirin.bilitv.ui.player.PlayerSettingsPanel
 import com.kirin.bilitv.ui.player.PlayerTripleActions
-import com.kirin.bilitv.ui.player.PlayerTripleLikeBadge
 import com.kirin.bilitv.ui.player.PlayerTripleOverlay
+import com.kirin.bilitv.ui.player.PlayerSpeedOptions
 import com.kirin.bilitv.ui.player.TripleMenuLikeIndex
 import com.kirin.bilitv.ui.player.TvProgressBar
+import com.kirin.bilitv.ui.player.toPlayerTime
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
 import com.kirin.bilitv.ui.theme.BiliMotion
@@ -88,6 +93,7 @@ import com.kirin.bilitv.ui.theme.LocalHomeColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import kotlin.math.abs
 
 @Stable
 internal class FeaturedFocusState {
@@ -293,6 +299,22 @@ private fun FeaturedInlineFeed(
     onDispose { tripleActions.dispose() }
   }
 
+  // vc151 精选信息页（主人要求与普通播放页同逻辑）：
+  // 未调出信息页时上下键直接切条；调出信息页（暂停 / 菜单键）后按下键把焦点送进控件行。
+  var focusArea by remember { mutableStateOf(FeaturedFocusArea.Video) }
+  var focusedControl by remember { mutableStateOf(FeaturedControl.Like) }
+  var qualityPanelOpen by remember { mutableStateOf(false) }
+  var qualityFocusIndex by remember { mutableIntStateOf(0) }
+  // 精选里临时选的清晰度：只作用于本条视频，绝不写进用户画质偏好。
+  var sessionQualityId by remember(currentVideo.bvid) { mutableStateOf<Int?>(null) }
+  var playbackSpeed by remember(currentVideo.bvid) { mutableFloatStateOf(1f) }
+
+  val playerPaused = playerHandle.player?.let { player ->
+    !player.playWhenReady && player.playbackState != Player.STATE_IDLE
+  } ?: false
+  // 「信息页已调出」= 暂停中或菜单键常驻；自动亮起的那 4 秒不算，此时上下键仍是切条。
+  val infoPinned = menuOpen || playerPaused
+
   fun showControls(stickyMenu: Boolean = false) {
     controlsVisible = true
     controlsShownAtMs = SystemClock.elapsedRealtime()
@@ -312,6 +334,8 @@ private fun FeaturedInlineFeed(
     menuOpen = false
     previewPositionMs = null
     controlsShownAtMs = 0L
+    // vc151：信息层收起即把焦点还给视频区，下次亮起不会残留在控件行上。
+    focusArea = FeaturedFocusArea.Video
     if (DiagControlLogs) {
       Log.i(DiagControlLogTag, "hide t=${SystemClock.elapsedRealtime()} ms")
     }
@@ -369,6 +393,56 @@ private fun FeaturedInlineFeed(
     }
   }
 
+  fun moveFocusedControl(delta: Int) {
+    val entries = FeaturedControl.entries
+    val index = (entries.indexOf(focusedControl).coerceAtLeast(0) + delta)
+      .coerceIn(0, entries.lastIndex)
+    focusedControl = entries[index]
+  }
+
+  fun moveQualityFocus(delta: Int) {
+    val count = playerHandle.infoState.value?.qualities?.size ?: 0
+    if (count <= 0) return
+    qualityFocusIndex = (qualityFocusIndex + delta).coerceIn(0, count - 1)
+  }
+
+  fun openQualityPanel() {
+    // 取流还没回来就没有候选档位，别开一个空面板把按键全吃掉。
+    val info = playerHandle.infoState.value ?: return
+    qualityFocusIndex = info.qualities
+      .indexOfFirst { it.id == info.selectedQuality.id }
+      .coerceAtLeast(0)
+    qualityPanelOpen = true
+  }
+
+  fun pickFocusedQuality() {
+    val info = playerHandle.infoState.value ?: return
+    val quality = info.qualities.getOrNull(qualityFocusIndex) ?: return
+    sessionQualityId = quality.id
+    qualityPanelOpen = false
+  }
+
+  /** 控件行确认：点赞/收藏是「按一次切换」，播/暂停、清晰度、弹幕、倍速直接生效。 */
+  fun activateControl(control: FeaturedControl) {
+    when (control) {
+      FeaturedControl.Like -> tripleActions.toggleLike()
+      FeaturedControl.Favorite -> tripleActions.toggleFavorite()
+      FeaturedControl.PlayPause -> togglePlayPause()
+      FeaturedControl.Quality -> openQualityPanel()
+      FeaturedControl.Danmaku -> interactionScope.launch {
+        danmakuSettingsStore.setEnabled(!danmakuSettings.enabled)
+      }
+      FeaturedControl.Speed -> {
+        val currentIndex = PlayerSpeedOptions
+          .indexOfFirst { abs(it - playbackSpeed) < SpeedMatchTolerance }
+          .takeIf { it >= 0 } ?: 0
+        playbackSpeed = PlayerSpeedOptions[(currentIndex + 1) % PlayerSpeedOptions.size]
+        playerHandle.player?.setPlaybackSpeed(playbackSpeed)
+      }
+    }
+    showControls()
+  }
+
   fun moveBy(delta: Int) {
     val target = (currentIndex + delta).coerceIn(0, videos.lastIndex)
     if (target != currentIndex) {
@@ -387,8 +461,9 @@ private fun FeaturedInlineFeed(
   }
 
   // 控件自动隐藏：4000ms（BiliMotion.PlayerControlsAutoHideMs）；菜单钉住或拖进度时不隐藏。
-  LaunchedEffect(controlsVisible, menuOpen, previewPositionMs, controlsTick) {
-    if (!controlsVisible || menuOpen || previewPositionMs != null || tripleActions.menuVisible) {
+  // vc151：暂停时也不隐藏——主人要求「暂停 = 调出信息页」，此时按下键要能进控件行。
+  LaunchedEffect(controlsVisible, menuOpen, previewPositionMs, controlsTick, playerPaused) {
+    if (!controlsVisible || menuOpen || previewPositionMs != null || tripleActions.menuVisible || playerPaused) {
       return@LaunchedEffect
     }
     if (DiagControlLogs) {
@@ -450,6 +525,7 @@ private fun FeaturedInlineFeed(
           event.key == Key.Enter ||
           event.key == Key.NumPadEnter
         // vc149：长按确认键弹三连菜单，短按确认键仍是播放/暂停——差别只在「松手时执行」。
+        // vc151：焦点在控件行的点赞键上时，松手改为「短按点赞/取消点赞」，不再动播放。
         if (event.type == KeyEventType.KeyUp) {
           if (isConfirmKey) {
             if (tripleActions.menuVisible) {
@@ -459,9 +535,13 @@ private fun FeaturedInlineFeed(
             }
             if (confirmPressArmed) {
               confirmPressArmed = false
-              tripleActions.onPressEnd(armShortLike = false)
-              togglePlayPause()
-              showControls()
+              val likeControlPress =
+                focusArea == FeaturedFocusArea.Control && focusedControl == FeaturedControl.Like
+              tripleActions.onPressEnd(armShortLike = likeControlPress)
+              if (!likeControlPress) {
+                togglePlayPause()
+                showControls()
+              }
               return@onPreviewKeyEvent true
             }
           }
@@ -469,6 +549,30 @@ private fun FeaturedInlineFeed(
         }
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
+        }
+        // vc151：清晰度面板打开时接管按键（同普通播放页的设置面板操作口径）。
+        if (qualityPanelOpen) {
+          return@onPreviewKeyEvent when (event.key) {
+            Key.Back, Key.Menu, Key.DirectionLeft -> {
+              qualityPanelOpen = false
+              showControls()
+              true
+            }
+            Key.DirectionUp -> {
+              moveQualityFocus(-1)
+              true
+            }
+            Key.DirectionDown -> {
+              moveQualityFocus(1)
+              true
+            }
+            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+              pickFocusedQuality()
+              showControls()
+              true
+            }
+            else -> true
+          }
         }
         // vc149：三连菜单打开时接管全部方向键；上下/返回/确认以外的键一律吞掉，避免穿透到 seek/切条。
         if (tripleActions.menuVisible) {
@@ -517,28 +621,50 @@ private fun FeaturedInlineFeed(
           Key.Menu -> {
             if (menuOpen) {
               hideControls()
+              focusArea = FeaturedFocusArea.Video
             } else {
               showControls(stickyMenu = true)
             }
             true
           }
           Key.DirectionUp -> {
-            // 只有菜单钉住或拖进度时才把上下让给控件层；自动亮起的信息层下上下仍切条（主人原话「上一个下一个」）。
-            if (previewPositionMs != null || menuOpen) {
-              showControls()
-              true
-            } else {
-              moveBy(-1)
-              true
+            // vc151 主人原话：未调出信息页（未暂停/未菜单键）时上下键直接上滑下滑；
+            // 调出信息页后，方向键在信息页内部走：控件 → 进度条 → 视频区。
+            when {
+              focusArea == FeaturedFocusArea.Control -> {
+                focusArea = FeaturedFocusArea.Progress
+                showControls()
+                true
+              }
+              focusArea == FeaturedFocusArea.Progress -> {
+                focusArea = FeaturedFocusArea.Video
+                showControls()
+                true
+              }
+              else -> {
+                moveBy(-1)
+                true
+              }
             }
           }
           Key.DirectionDown -> {
-            if (previewPositionMs != null || menuOpen) {
-              showControls()
-              true
-            } else {
-              moveBy(1)
-              true
+            when {
+              focusArea == FeaturedFocusArea.Control -> {
+                // 控件行再往下 = 退出控件，回视频区（信息页保持）。
+                focusArea = FeaturedFocusArea.Video
+                showControls()
+                true
+              }
+              infoPinned -> {
+                // 信息页已调出：按下键把焦点跳进「点赞 / 暂停」这些功能上（主人要求的确切行为）。
+                focusArea = FeaturedFocusArea.Control
+                showControls()
+                true
+              }
+              else -> {
+                moveBy(1)
+                true
+              }
             }
           }
           Key.MediaPlayPause -> {
@@ -556,18 +682,38 @@ private fun FeaturedInlineFeed(
             true
           }
           Key.DirectionLeft -> {
-            // F5：左右对称 ±10s seek，都亮即时信息层；侧栏不再由左键唤出，只由返回键唤出。
-            updatePreviewSeek(-FeaturedSeekStepMs)
+            // 控件行内左右移动焦点；其余情况仍是 ±10s seek（F5 的左右对称 seek 口径不变）。
+            if (focusArea == FeaturedFocusArea.Control) {
+              moveFocusedControl(-1)
+              showControls()
+            } else {
+              updatePreviewSeek(-FeaturedSeekStepMs)
+            }
             true
           }
           Key.DirectionRight -> {
-            updatePreviewSeek(FeaturedSeekStepMs)
+            if (focusArea == FeaturedFocusArea.Control) {
+              moveFocusedControl(1)
+              showControls()
+            } else {
+              updatePreviewSeek(FeaturedSeekStepMs)
+            }
             true
           }
           Key.DirectionCenter,
           Key.NumPadEnter,
           Key.Enter -> {
             when {
+              focusArea == FeaturedFocusArea.Control -> {
+                if (focusedControl == FeaturedControl.Like) {
+                  // 点赞键同样支持长按开三连：按下先挂判定，松手执行短按点赞。
+                  confirmPressArmed = true
+                  tripleActions.onPressStart(armShortLike = true)
+                } else {
+                  activateControl(focusedControl)
+                }
+                true
+              }
               previewPositionMs != null -> {
                 commitPreviewSeek()
                 true
@@ -635,6 +781,7 @@ private fun FeaturedInlineFeed(
           onStateText = { text -> stateText = text },
           // 首帧即亮出标题信息层，之后交给 4s 自动隐藏；菜单键可钉住重看。
           onVideoStarted = { showControls() },
+          qualityOverrideId = sessionQualityId,
         )
 
         // 弹幕：与全屏同一个 PlayerDanmakuLayer，开关沿用现有设置。
@@ -708,7 +855,7 @@ private fun FeaturedInlineFeed(
             )
           }
 
-          // 底部操作层：进度条 + 时间 / 提示
+          // 底部操作层：进度条 + 时间 / 控件行 / 提示（vc151：与普通播放页同一套控件语义）
           Box(
             modifier = Modifier
               .fillMaxWidth()
@@ -726,12 +873,6 @@ private fun FeaturedInlineFeed(
           ) {
             Column {
               Row(verticalAlignment = Alignment.CenterVertically) {
-                // vc149：精选页的点赞键（只作状态显示与充能反馈，焦点仍由整块视频区持有）。
-                PlayerTripleLikeBadge(
-                  liked = tripleActions.liked,
-                  chargeProgress = tripleActions.chargeProgress,
-                )
-                Spacer(modifier = Modifier.width(BiliSpacing.Md))
                 Text(
                   text = formatFeaturedTime(previewPositionMs ?: playerHandle.positionState.value),
                   color = LocalHomeColors.current.textPrimary,
@@ -744,7 +885,7 @@ private fun FeaturedInlineFeed(
                   durationState = playerHandle.durationState,
                   bufferedPercentageState = playerHandle.bufferedState,
                   airJumpSegments = airJumpSegments,
-                  isFocused = previewPositionMs != null,
+                  isFocused = focusArea == FeaturedFocusArea.Progress,
                   previewPositionMs = previewPositionMs,
                   modifier = Modifier.weight(1f),
                 )
@@ -755,7 +896,18 @@ private fun FeaturedInlineFeed(
                   fontSize = BiliTypography.Body,
                 )
               }
-              Spacer(modifier = Modifier.height(BiliSpacing.Xs))
+              Spacer(modifier = Modifier.height(BiliSpacing.Md))
+              FeaturedControlBar(
+                playing = playerHandle.isPlayingState.value,
+                liked = tripleActions.liked,
+                favorited = tripleActions.favorited,
+                chargeProgress = tripleActions.chargeProgress,
+                danmakuEnabled = danmakuSettings.enabled,
+                speed = playbackSpeed,
+                focusedControl = if (focusArea == FeaturedFocusArea.Control) focusedControl else null,
+                onActivate = { control -> activateControl(control) },
+              )
+              Spacer(modifier = Modifier.height(BiliSpacing.Sm))
               Text(
                 text = buildHintText(
                   completionBehavior = completionBehavior,
@@ -770,6 +922,27 @@ private fun FeaturedInlineFeed(
               )
             }
           }
+        }
+      }
+
+      // vc151：清晰度面板与普通播放页同一个组件（同一个视觉、同一套操作），只把数据源换成精选内嵌播放器。
+      if (qualityPanelOpen) {
+        val playbackInfo = playerHandle.infoState.value
+        if (playbackInfo != null) {
+          PlayerSettingsPanel(
+            activePanel = PlayerPanel.Quality,
+            focusedIndex = qualityFocusIndex,
+            info = playbackInfo,
+            currentCodecText = "",
+            playbackSpeed = playbackSpeed,
+            danmakuSettings = danmakuSettings,
+            onRowClick = { index ->
+              qualityFocusIndex = index
+              pickFocusedQuality()
+              showControls()
+            },
+            modifier = Modifier.align(Alignment.CenterEnd),
+          )
         }
       }
 
@@ -854,6 +1027,8 @@ private const val FeaturedDefaultAspect = 16f / 9f
 
 /** 片源比例与整屏比例差小于该值视为同比例（16:9 的浮点舍入不会触发重排）。 */
 private const val FeaturedAspectTolerance = 0.02f
+/** vc151：倍速档位的浮点比较容差（1.0x/1.25x 这类值不能被 0.01 的误差判成不同档）。 */
+private const val SpeedMatchTolerance = 0.001f
 
 /**
  * 控件层时间戳诊断：只在 logcat 打 show/hide 时间，用于核对 4000ms 自动隐藏与 Menu 钉住，

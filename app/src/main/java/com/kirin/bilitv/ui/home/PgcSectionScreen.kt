@@ -149,11 +149,11 @@ internal fun PgcSectionScreen(
     scope.launch { pageScroll.animateScrollTo(clamped.toInt()) }
   }
 
-  /** 把指定行的第 index 张卡滚进可视区（跨页时按整页推，保持与源行相同的「第几页」手感）。 */
-  fun revealCard(row: PgcRowType, index: Int) {
+  /** 把目标行滚到「选中卡所在页的页首」，保证高亮卡落在屏幕上的固定列。 */
+  fun revealCard(row: PgcRowType, index: Int, animate: Boolean = false) {
     val state = rowScrollStates[row] ?: return
     rowRevealJobs[row]?.cancel()
-    rowRevealJobs[row] = scope.launch { ensureCardVisible(state, index) }
+    rowRevealJobs[row] = scope.launch { alignRowToPage(state, index, animate) }
   }
 
   fun moveRow(delta: Int): Boolean {
@@ -164,14 +164,16 @@ internal fun PgcSectionScreen(
     if (target > rows.lastIndex) return true
     val targetRow = rows[target]
     val count = cardCount(rowStates[targetRow])
-    // vc149 问题A：列号跨行沿用（同列），但目标行必须同时把横向分页滚到位。
-    // 旧实现只改列号、不滚目标行：从第 2 页（第 8 张）按 DOWN 时，目标行还停在第 1 页，
-    // 选中的第 8 张在屏外 → 看起来就是「焦点丢了」。不足则夹到该行最后一列。
-    val index = if (count > 0) selectedIndex.coerceIn(0, count - 1) else 0
+    // vc151 问题B（主人原话：按屏幕上的列位置往下走，不是按绝对序号）：
+    // 所有行都是每页 CardsPerRow 张，所以「第几列」= 序号 % 页宽。跨行沿用同一个序号，
+    // 再把目标行整页滚到该序号所在页的页首 —— 高亮卡就一定落在与源行相同的屏幕列。
+    // 目标行条数不足时夹到该行最后一列（主人要的「行不足夹到最后一列」）。
+    val index = if (count > 0) selectedIndex.coerceIn(0, count - 1) else selectedIndex
     viewModel.updateSelection(section, target, index)
     scrollToRow(target)
     if (count > 0) {
-      revealCard(targetRow, index)
+      // 纵向移动用瞬时对齐：动画过程中高亮会先落在错误列上，主人看到的就是「翻一页/跳第 3 列」。
+      revealCard(targetRow, index, animate = false)
     }
     return true
   }
@@ -186,7 +188,7 @@ internal fun PgcSectionScreen(
     }
     if (target > count - 1) return true
     viewModel.updateSelection(section, selectedRow, target)
-    revealCard(row, target)
+    revealCard(row, target, animate = true)
     return true
   }
 
@@ -545,30 +547,21 @@ private fun Key.isConfirmKey(): Boolean {
   return this == Key.Enter || this == Key.NumPadEnter || this == Key.DirectionCenter
 }
 
-private suspend fun ensureCardVisible(state: LazyListState, index: Int) {
-  val info = state.layoutInfo
-  val maxIndex = (info.totalItemsCount - 1).coerceAtLeast(0)
-  val target = index.coerceIn(0, maxIndex)
-  val visible = info.visibleItemsInfo
-  if (visible.isEmpty()) {
-    // 该行还没量过（刚组合出来）：直接定位到目标卡，至少保证它可见。
-    state.scrollToItem(target)
+private suspend fun alignRowToPage(state: LazyListState, index: Int, animate: Boolean) {
+  // 页宽就是屏幕上能完整放下的卡数（卡片宽高按 maxWidth 均分，正好 CardsPerRow 张并列）。
+  val pageStart = (index / CardsPerRow) * CardsPerRow
+  if (state.layoutInfo.totalItemsCount == 0) {
+    // 该行还没量过：先定位到页首，等首帧布局完成后再由行变化里的 reveal 收敛。
+    state.scrollToItem(pageStart)
     return
   }
-  val first = visible.first().index
-  val last = visible.last().index
-  val visibleCount = (last - first + 1).coerceAtLeast(1)
-  val pageStart = when {
-    target < first -> (first - visibleCount).coerceIn(0, maxIndex)
-    target > last -> {
-      // vc149 问题A：按「目标卡所在页」对齐，而不是只推一页；
-      // 否则从很后面（例如返回播放前停在第 20 张）只推一页仍会把卡留在屏外。
-      val pages = (target - first) / visibleCount
-      (first + pages * visibleCount).coerceIn(0, maxIndex)
-    }
-    else -> return
+  // 已经停在页首就不用动；哪怕只偏几个像素也回正，避免「高亮落在第 3 列」。
+  if (state.firstVisibleItemIndex == pageStart && state.firstVisibleItemScrollOffset == 0) return
+  if (animate) {
+    state.animateScrollToItem(pageStart)
+  } else {
+    state.scrollToItem(pageStart)
   }
-  state.animateScrollToItem(pageStart)
 }
 
 private val BiliColorsScrim = Color(0xE6101014)

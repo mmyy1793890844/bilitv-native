@@ -191,12 +191,13 @@
     <string name="player_triple_title">&#x4E00;&#x952E;&#x4E09;&#x8FDE;</string>
     <string name="player_triple_coin">&#x6295;&#x5E01;</string>
     <string name="player_triple_favorite">&#x6536;&#x85CF;</string>
-    <string name="player_triple_hint">&#x957F;&#x6309;&#x70B9;&#x8D5E;&#x952E;&#x53EF;&#x4E00;&#x952E;&#x4E09;&#x8FDE;</string>
+    <string name="player_triple_hint">&#x5DE6;&#x53F3;&#x9009;&#x9879;&#xFF0C;&#x786E;&#x8BA4;&#x952E;&#x5207;&#x6362;&#xFF0C;&#x518D;&#x6309;&#x4E00;&#x6B21;&#x53D6;&#x6D88;</string>
     <string name="player_triple_liked">&#x5DF2;&#x70B9;&#x8D5E;</string>
     <string name="player_triple_unliked">&#x5DF2;&#x53D6;&#x6D88;&#x70B9;&#x8D5E;</string>
     <string name="player_triple_coin_ok">&#x6295;&#x5E01;&#x6210;&#x529F;&#xFF0C;&#x5DF2;&#x6295; %1$d &#x679A;</string>
     <string name="player_triple_coin_max">&#x672C;&#x7247;&#x6700;&#x591A;&#x6295; 2 &#x679A;</string>
     <string name="player_triple_fav_ok">&#x5DF2;&#x6536;&#x85CF;</string>
+    <string name="player_triple_unfavorited">&#x5DF2;&#x53D6;&#x6D88;&#x6536;&#x85CF;</string>
     <string name="player_triple_fav_exists">&#x5DF2;&#x6536;&#x85CF;</string>
     <string name="player_triple_ok">&#x4E00;&#x952E;&#x4E09;&#x8FDE;&#x6210;&#x529F;</string>
     <string name="player_triple_partial">%1$s&#x6210;&#x529F;&#xFF1B;%2$s</string>

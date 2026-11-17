@@ -18,6 +18,9 @@ class BiliApiClient(
     params: Map<String, String> = emptyMap(),
     sessData: String? = null,
     biliJct: String? = null,
+    buvid3: String? = null,
+    buvid4: String? = null,
+    dedeUserId: Long? = null,
   ): JsonElement = withContext(Dispatchers.IO) {
     val httpUrlBuilder = url.toHttpUrl().newBuilder()
     params.forEach { (key, value) ->
@@ -28,7 +31,7 @@ class BiliApiClient(
       .url(httpUrlBuilder.build())
       .get()
 
-    BiliHeaders.cookie(sessData, biliJct)?.let { cookie ->
+    BiliHeaders.cookie(sessData, biliJct, buvid3, buvid4, dedeUserId)?.let { cookie ->
       requestBuilder.header("Cookie", cookie)
     }
 
@@ -129,6 +132,9 @@ class BiliApiClient(
     headers: Map<String, String> = emptyMap(),
     sessData: String? = null,
     biliJct: String? = null,
+    buvid3: String? = null,
+    buvid4: String? = null,
+    dedeUserId: Long? = null,
   ): JsonElement = withContext(Dispatchers.IO) {
     val formBuilder = FormBody.Builder()
     params.forEach { (key, value) ->
@@ -138,12 +144,14 @@ class BiliApiClient(
     val requestBuilder = Request.Builder()
       .url(url)
       .post(formBuilder.build())
+      // vc151：B 站写接口的风控按浏览器口径校验，缺 Origin 时同一请求会间歇 -412。
+      .header("Origin", BiliHeaders.Origin)
 
     headers.forEach { (key, value) ->
       requestBuilder.header(key, value)
     }
 
-    BiliHeaders.cookie(sessData, biliJct)?.let { cookie ->
+    BiliHeaders.cookie(sessData, biliJct, buvid3, buvid4, dedeUserId)?.let { cookie ->
       requestBuilder.header("Cookie", cookie)
     }
 

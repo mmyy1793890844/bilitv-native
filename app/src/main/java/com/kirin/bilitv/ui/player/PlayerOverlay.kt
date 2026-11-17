@@ -176,9 +176,8 @@ internal fun BoxScope.PlayerTvChrome(
       showMiniProgressBar = showMiniProgressBar,
     )
   }
-  // vc149：三连菜单 / 结果提示独立于控制栏显隐——三连成功后面板会收起并恢复播放，
-  // 提示仍要留在画面上，所以放在 if 之外。
-  PlayerTripleOverlay(tripleActions)
+  // vc151：三连菜单不再挂在这里。它暂停时会被 PlayerSharedOverlay 的中央「暂停」图标盖住，
+  // 必须由 PlayerScreen 在所有浮层之后单独挂载（见 PlayerScreen 的 PlayerTripleOverlay 调用）。
 }
 
 @Composable
@@ -965,11 +964,12 @@ private fun PlayerBottomOverlay(
 }
 
 @Composable
-private fun PlayerIconButton(
+internal fun PlayerIconButton(
   @DrawableRes iconRes: Int,
   contentDescription: String,
   focused: Boolean,
   tint: Color = BiliColors.TextPrimary,
+  onClick: (() -> Unit)? = null,
 ) {
   val shape = RoundedCornerShape(BiliRadius.Card)
   Box(
@@ -980,7 +980,8 @@ private fun PlayerIconButton(
         shape = shape,
         focused = focused,
         surfaceColor = if (focused) BiliColors.PlayerControlFocused else BiliColors.PlayerControlIdle,
-      ),
+      )
+      .optionalTouchClick(onClick),
     contentAlignment = Alignment.Center,
   ) {
     Icon(
@@ -2164,7 +2165,7 @@ private fun VideoPanelMetric(
 }
 
 @Composable
-private fun PlayerSettingsPanel(
+internal fun PlayerSettingsPanel(
   activePanel: PlayerPanel,
   focusedIndex: Int,
   info: PlaybackInfo,

@@ -60,10 +60,14 @@ object BiliApiEndpoints {
   // 点赞、投币、收藏都是真实账号行为，全部要求 SESSDATA + bili_jct(csrf) 登录态。
   const val ArchiveRelation = "$ApiBase/x/web-interface/archive/relation"
   const val ArchiveLike = "$ApiBase/x/web-interface/archive/like"
+  // vc154：服务端自带的一键三连（点赞+投币+收藏一次成型），比我们串三次写稳得多。
+  const val ArchiveTripleLike = "$ApiBase/x/web-interface/archive/like/triple"
   const val ArchiveCoinAdd = "$ApiBase/x/web-interface/coin/add"
   const val FavFolderList = "$ApiBase/x/v3/fav/folder/created/list-all"
   const val FavResourceDeal = "$ApiBase/x/v3/fav/resource/deal"
   const val FavResourceList = "$ApiBase/x/v3/fav/resource/list"
+  // vc151：取消收藏前先反查稿件实际在哪些收藏夹里，避免盲删默认夹删不掉。
+  const val FavResourceIds = "$ApiBase/x/v3/fav/resource/ids"
 
   fun legacyDanmaku(cid: Long): String = "$CommentBase/$cid.xml"
 }

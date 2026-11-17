@@ -1850,6 +1850,9 @@ fun PlayerScreen(
             )
           }
         }
+        // vc151：三连菜单/结果提示画在所有浮层之后（最顶层 z 序）。
+        // 菜单打开会暂停播放，而暂停图标在 PlayerSharedOverlay 里居中绘制；放在它之后才不会被盖住。
+        PlayerTripleOverlay(tripleActions)
       }
     }
     if (showClock && playerState !is PlayerScreenState.Ready) {
