@@ -45,7 +45,6 @@ import com.kirin.bilitv.ui.feed.FavoritesFeedViewModel
 import com.kirin.bilitv.ui.feed.HistoryFeedScreen
 import com.kirin.bilitv.ui.feed.HistoryFeedViewModel
 import com.kirin.bilitv.ui.feed.PagedFeedController
-import com.kirin.bilitv.ui.feed.PopularFeedViewModel
 import com.kirin.bilitv.ui.feed.UserFeedContent
 import com.kirin.bilitv.ui.feed.UserFeedFocusState
 import com.kirin.bilitv.ui.home.VideoCardMode
@@ -57,10 +56,9 @@ import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
 import com.kirin.bilitv.ui.theme.LocalHomeColors
 
-/** vc149：历史板块的三个页签。 */
+/** vc149：历史板块的两个页签（按主人 2026-11-17 要求移除「热门」）。 */
 internal enum class HistoryBoardTab(@param:StringRes val labelRes: Int) {
   History(R.string.board_tab_history),
-  Popular(R.string.board_tab_popular),
   Favorites(R.string.board_tab_favorites),
 }
 
@@ -68,8 +66,8 @@ internal enum class HistoryBoardTab(@param:StringRes val labelRes: Int) {
  * vc149「历史 + 收藏」合并板块。
  *
  * 信息架构：侧栏仍是原来的「历史」一个槽（6 槽焦点秩序不变），点进来后是板块首页：
- * 顶部胶囊标签栏「历史 / 热门 / 收藏」，焦点落到哪个标签就切到哪个内容（与首页顶部栏同一套跟随手感），
- * 默认历史；三块内容分别沿用既有分页源（历史游标 / 首页热门分区 / 默认收藏夹），不新增无关依赖。
+ * 顶部胶囊标签栏「历史 / 收藏」，焦点落到哪个标签就切到哪个内容（与首页顶部栏同一套跟随手感），
+ * 默认历史；两块内容分别沿用既有分页源（历史游标 / 默认收藏夹），不新增无关依赖。
  *
  * 焦点秩序：焦点在标签栏时按「下」进入内容区首卡；内容区首行按「上」回到标签栏；
  * 内容区往左仍走 onMoveLeftToNav 唤出侧栏（与其它列表页一致）。
@@ -77,7 +75,6 @@ internal enum class HistoryBoardTab(@param:StringRes val labelRes: Int) {
 @Composable
 internal fun HistoryBoardScreen(
   historyViewModel: HistoryFeedViewModel,
-  popularViewModel: PopularFeedViewModel,
   favoritesViewModel: FavoritesFeedViewModel,
   isLoggedIn: Boolean,
   historyFocusState: UserFeedFocusState,
@@ -93,7 +90,6 @@ internal fun HistoryBoardScreen(
   val activeTab = HistoryBoardTab.entries.firstOrNull { tab -> tab.name == selectedTabName }
     ?: HistoryBoardTab.History
   val tabRequesters = remember { HistoryBoardTab.entries.map { FocusRequester() } }
-  val popularFocusState = remember { UserFeedFocusState() }
   val favoritesFocusState = remember { UserFeedFocusState() }
   val activeIndex = activeTab.ordinal
 
@@ -125,19 +121,6 @@ internal fun HistoryBoardScreen(
           },
           topPadding = BiliSpacing.Md,
           topBleed = 0.dp,
-        )
-        HistoryBoardTab.Popular -> BoardFeedSection(
-          viewModel = popularViewModel,
-          focusState = popularFocusState,
-          emptyMessageRes = R.string.board_popular_empty,
-          failedMessageRes = R.string.board_popular_failed,
-          manualRefreshKey = manualRefreshKey,
-          firstItemFocusRequester = contentFocusRequester,
-          onMoveLeftToNav = onMoveLeftToNav,
-          onVideoSelected = onVideoSelected,
-          onMoveUpToTabs = {
-            runCatching { tabRequesters[activeIndex].requestFocus() }.isSuccess
-          },
         )
         HistoryBoardTab.Favorites -> if (!isLoggedIn) {
           FeedStatusScreen(message = stringResource(R.string.board_favorites_signed_out))
@@ -254,7 +237,7 @@ private fun HistoryBoardTabItem(
 }
 
 /**
- * 热门 / 收藏 两页共用的列表壳：状态机与历史页一致（Loading/Empty/Failed/Success + 加载更多），
+ * 收藏页共用的列表壳：状态机与历史页一致（Loading/Empty/Failed/Success + 加载更多），
  * 只把分页动作注入进来，避免为两个页签重复写两套 UI。
  */
 @Composable

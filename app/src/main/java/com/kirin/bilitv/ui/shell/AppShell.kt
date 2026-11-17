@@ -92,7 +92,6 @@ import com.kirin.bilitv.ui.feed.DynamicFeedViewModel
 import com.kirin.bilitv.ui.feed.HistoryFeedScreen
 import com.kirin.bilitv.ui.feed.HistoryFeedViewModel
 import com.kirin.bilitv.ui.feed.UserFeedFocusState
-import com.kirin.bilitv.ui.feed.PopularFeedViewModel
 import com.kirin.bilitv.ui.feed.FavoritesFeedViewModel
 import com.kirin.bilitv.ui.history.HistoryBoardScreen
 import com.kirin.bilitv.ui.featured.FeaturedFocusState
@@ -229,12 +228,6 @@ fun BiliTvApp(
   val historyFeedViewModel: HistoryFeedViewModel = viewModel(
     factory = remember(videoRepository) {
       HistoryFeedViewModel.factory(videoRepository)
-    },
-  )
-  // vc149：历史 + 收藏合并板块——热门页复用首页热门分区分页，收藏页走默认收藏夹。
-  val popularFeedViewModel: PopularFeedViewModel = viewModel(
-    factory = remember(videoRepository) {
-      PopularFeedViewModel.factory(videoRepository)
     },
   )
   val favoritesFeedViewModel: FavoritesFeedViewModel = viewModel(
@@ -976,7 +969,6 @@ fun BiliTvApp(
                 )
                 AppDestination.History -> HistoryBoardScreen(
                   historyViewModel = historyFeedViewModel,
-                  popularViewModel = popularFeedViewModel,
                   favoritesViewModel = favoritesFeedViewModel,
                   isLoggedIn = userSession.isLoggedIn,
                   historyFocusState = historyFeedFocusState,

@@ -121,13 +121,10 @@
     <string name="history_signed_out">请先登录，登录后可查看观看历史。</string>
     <!-- vc149 历史 + 收藏合并板块 -->
     <string name="board_tab_history">历史</string>
-    <string name="board_tab_popular">热门</string>
     <string name="board_tab_favorites">收藏</string>
     <string name="board_favorites_signed_out">请先登录，登录后可查看收藏。</string>
     <string name="board_favorites_empty">收藏夹里还没有视频</string>
     <string name="board_favorites_failed">收藏加载失败。%1$s</string>
-    <string name="board_popular_empty">暂无热门内容</string>
-    <string name="board_popular_failed">热门加载失败。%1$s</string>
     <string name="home_section_recommend">推荐</string>
     <string name="home_section_popular">热门</string>
     <string name="home_section_anime">动漫</string>
