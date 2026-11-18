@@ -574,21 +574,23 @@ private fun FeaturedInlineFeed(
     onMoveLeftToNav()
   }
 
-  // UIUX-01：预测性返回（targetSdk 36）下 Back 键不再走 onPreviewKeyEvent，必须在这里先处理面板/菜单，
-  // 否则「面板开着按返回」会直接退出精选页——和普通播放页的 closePanelOrControls 行为不一致。
+  // UIUX-01：targetSdk 36 预测性返回下，Back 同时会走「按键事件」和「OnBackPressedDispatcher」两条路；
+  // 若按键分支先改状态、dispatcher 分支再退页，就会「面板关了人也回首页」。这里统一把 Back 交给 BackHandler：
+  // 面板 → 三连菜单 → 侧栏 → 退出，预览按键分支对 Back 一律返回 false（见下方 onPreviewKeyEvent）。
+  // 面板/菜单的 BackHandler 放在后面注册，保证优先级高于兜底 handler。
   BackHandler {
     when {
-      activePanel != PlayerPanel.None -> {
-        activePanel = PlayerPanel.None
-        showControls()
-      }
-      tripleActions.menuVisible -> {
-        tripleActions.closeMenu()
-        showControls()
-      }
       sidebarRevealed -> onCollapseSidebar()
       else -> backToSidebar()
     }
+  }
+  BackHandler(enabled = tripleActions.menuVisible && activePanel == PlayerPanel.None) {
+    tripleActions.closeMenu()
+    showControls()
+  }
+  BackHandler(enabled = activePanel != PlayerPanel.None) {
+    activePanel = PlayerPanel.None
+    showControls()
   }
 
   val featuredPlayerAreaDescription = stringResource(R.string.featured_player_area)
@@ -631,7 +633,9 @@ private fun FeaturedInlineFeed(
         // UIUX-01：设置面板打开时接管按键，规则与普通播放页逐条一致（左=回上级，右=进下一级/调整）。
         if (activePanel != PlayerPanel.None) {
           return@onPreviewKeyEvent when (event.key) {
-            Key.Back, Key.Menu -> {
+            // Back 交给 BackHandler（预测性返回下它同样会被调用），这里不消费，避免「关面板 + 退页」双触发。
+            Key.Back -> false
+            Key.Menu -> {
               activePanel = PlayerPanel.None
               showControls()
               true
@@ -683,11 +687,7 @@ private fun FeaturedInlineFeed(
         // vc149：三连菜单打开时接管全部方向键；上下/返回/确认以外的键一律吞掉，避免穿透到 seek/切条。
         if (tripleActions.menuVisible) {
           return@onPreviewKeyEvent when (event.key) {
-            Key.Back -> {
-              tripleActions.closeMenu()
-              showControls()
-              true
-            }
+            Key.Back -> false
             Key.DirectionLeft -> {
               tripleActions.onMenuMove(-1)
               true
@@ -784,13 +784,8 @@ private fun FeaturedInlineFeed(
             true
           }
           Key.Back -> {
-            // F5：侧栏已浮出时返回 = 收起侧栏 + 焦点回视频；未浮出时返回 = 唤出侧栏（唯一唤出方式）。
-            if (sidebarRevealed) {
-              onCollapseSidebar()
-            } else {
-              backToSidebar()
-            }
-            true
+            // 同上：不消费，统一由 BackHandler 处理（侧栏收起 → 退出都走那里）。
+            false
           }
           Key.DirectionLeft -> {
             // 控件行内左右移动焦点；其余情况仍是 ±10s seek（F5 的左右对称 seek 口径不变）。
