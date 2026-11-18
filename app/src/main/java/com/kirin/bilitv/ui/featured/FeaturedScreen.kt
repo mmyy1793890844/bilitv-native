@@ -4,11 +4,13 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -74,22 +76,29 @@ import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.core.social.VideoInteractionRepository
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.i18n.convertChineseText
+import com.kirin.bilitv.ui.player.DanmakuSettingsRowCount
 import com.kirin.bilitv.ui.player.MiniProgressBar
+import com.kirin.bilitv.ui.player.PlayerControl
+import com.kirin.bilitv.ui.player.PlayerControlRow
 import com.kirin.bilitv.ui.player.PlayerDanmakuLayer
+import com.kirin.bilitv.ui.player.PlayerKeyHint
+import com.kirin.bilitv.ui.player.PlayerMainRow
+import com.kirin.bilitv.ui.player.PlayerMetaItem
 import com.kirin.bilitv.ui.player.PlayerPanel
+import com.kirin.bilitv.ui.player.PlayerProgressRow
 import com.kirin.bilitv.ui.player.PlayerSettingsPanel
 import com.kirin.bilitv.ui.player.PlayerTripleActions
 import com.kirin.bilitv.ui.player.PlayerTripleOverlay
 import com.kirin.bilitv.ui.player.PlayerSpeedOptions
 import com.kirin.bilitv.ui.player.TripleMenuLikeIndex
-import com.kirin.bilitv.ui.player.TvProgressBar
-import com.kirin.bilitv.ui.player.toPlayerTime
+import com.kirin.bilitv.ui.player.adjustDanmakuSettings
+import com.kirin.bilitv.ui.player.formatCompactCountText
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
 import com.kirin.bilitv.ui.theme.BiliMotion
+import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
-import com.kirin.bilitv.ui.theme.LocalHomeColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -217,12 +226,22 @@ private fun FeaturedInlineFeed(
   var controlsVisible by remember { mutableStateOf(false) }
   var menuOpen by remember { mutableStateOf(false) }
   var previewPositionMs by remember { mutableStateOf<Long?>(null) }
+  // UIUX-01：精选也走与普通播放完全同一套设置面板（Main / Quality / Danmaku / Speed）。
+  var activePanel by remember { mutableStateOf(PlayerPanel.None) }
+  var panelFocusIndex by remember { mutableIntStateOf(0) }
   var controlsTick by remember { mutableIntStateOf(0) }
   // 控件层亮起的单调时钟时刻：自动隐藏按「亮起后 4000ms」计时，而不是按协程启动时刻，
   // 避免换片卡顿让 recomposition 迟到、实际停留时间被拖长。
   var controlsShownAtMs by remember { mutableLongStateOf(0L) }
   var previewTick by remember { mutableIntStateOf(0) }
+  // UIUX-01：首次进入精选的 3 秒轻提示（控件层亮起后由信息层内的 hint 接管）。
+  var firstEntryHintVisible by remember { mutableStateOf(true) }
   val playerHandle = remember { FeaturedPlayerHandle() }
+
+  LaunchedEffect(Unit) {
+    delay(BiliMotion.PlayerHintFirstEntryMs)
+    firstEntryHintVisible = false
+  }
 
   // vc149：精选页同样支持一键三连。精选信息层没有控制栏可停靠点赞键，
   // 所以这里用「长按确认键 = 弹三连菜单」的等价手势，短按确认键仍然是播放/暂停（F4-B 终验行为不变）。
@@ -269,6 +288,7 @@ private fun FeaturedInlineFeed(
       menuOpen = false
       previewPositionMs = null
       controlsShownAtMs = 0L
+      activePanel = PlayerPanel.None
     }
   }
 
@@ -302,9 +322,7 @@ private fun FeaturedInlineFeed(
   // vc151 精选信息页（主人要求与普通播放页同逻辑）：
   // 未调出信息页时上下键直接切条；调出信息页（暂停 / 菜单键）后按下键把焦点送进控件行。
   var focusArea by remember { mutableStateOf(FeaturedFocusArea.Video) }
-  var focusedControl by remember { mutableStateOf(FeaturedControl.Like) }
-  var qualityPanelOpen by remember { mutableStateOf(false) }
-  var qualityFocusIndex by remember { mutableIntStateOf(0) }
+  var focusedControl by remember { mutableStateOf(PlayerControl.PlayPause) }
   // 精选里临时选的清晰度：只作用于本条视频，绝不写进用户画质偏好。
   var sessionQualityId by remember(currentVideo.bvid) { mutableStateOf<Int?>(null) }
   var playbackSpeed by remember(currentVideo.bvid) { mutableFloatStateOf(1f) }
@@ -334,6 +352,7 @@ private fun FeaturedInlineFeed(
     menuOpen = false
     previewPositionMs = null
     controlsShownAtMs = 0L
+    activePanel = PlayerPanel.None
     // vc151：信息层收起即把焦点还给视频区，下次亮起不会残留在控件行上。
     focusArea = FeaturedFocusArea.Video
     if (DiagControlLogs) {
@@ -394,51 +413,101 @@ private fun FeaturedInlineFeed(
   }
 
   fun moveFocusedControl(delta: Int) {
-    val entries = FeaturedControl.entries
+    val entries = PlayerControl.entries
     val index = (entries.indexOf(focusedControl).coerceAtLeast(0) + delta)
       .coerceIn(0, entries.lastIndex)
     focusedControl = entries[index]
   }
 
-  fun moveQualityFocus(delta: Int) {
-    val count = playerHandle.infoState.value?.qualities?.size ?: 0
-    if (count <= 0) return
-    qualityFocusIndex = (qualityFocusIndex + delta).coerceIn(0, count - 1)
+  fun panelRowCount(): Int {
+    return when (activePanel) {
+      PlayerPanel.Main -> FeaturedMainRows.size
+      PlayerPanel.Quality -> (playerHandle.infoState.value?.qualities?.size ?: 0).coerceAtLeast(1)
+      PlayerPanel.Danmaku -> DanmakuSettingsRowCount
+      PlayerPanel.Speed -> PlayerSpeedOptions.size
+      else -> 0
+    }
   }
 
-  fun openQualityPanel() {
+  fun openPanel(panel: PlayerPanel) {
     // 取流还没回来就没有候选档位，别开一个空面板把按键全吃掉。
     val info = playerHandle.infoState.value ?: return
-    qualityFocusIndex = info.qualities
-      .indexOfFirst { it.id == info.selectedQuality.id }
-      .coerceAtLeast(0)
-    qualityPanelOpen = true
+    panelFocusIndex = when (panel) {
+      PlayerPanel.Quality -> info.qualities
+        .indexOfFirst { it.id == info.selectedQuality.id }
+        .coerceAtLeast(0)
+      PlayerPanel.Speed -> PlayerSpeedOptions
+        .indexOfFirst { speed -> abs(speed - playbackSpeed) < SpeedMatchTolerance }
+        .takeIf { index -> index >= 0 } ?: 0
+      else -> 0
+    }
+    activePanel = panel
+    showControls()
   }
 
-  fun pickFocusedQuality() {
-    val info = playerHandle.infoState.value ?: return
-    val quality = info.qualities.getOrNull(qualityFocusIndex) ?: return
-    sessionQualityId = quality.id
-    qualityPanelOpen = false
+  fun movePanelFocus(delta: Int) {
+    val count = panelRowCount()
+    if (count <= 0) return
+    panelFocusIndex = (panelFocusIndex + delta).coerceIn(0, count - 1)
+    showControls()
   }
 
-  /** 控件行确认：点赞/收藏是「按一次切换」，播/暂停、清晰度、弹幕、倍速直接生效。 */
-  fun activateControl(control: FeaturedControl) {
-    when (control) {
-      FeaturedControl.Like -> tripleActions.toggleLike()
-      FeaturedControl.Favorite -> tripleActions.toggleFavorite()
-      FeaturedControl.PlayPause -> togglePlayPause()
-      FeaturedControl.Quality -> openQualityPanel()
-      FeaturedControl.Danmaku -> interactionScope.launch {
-        danmakuSettingsStore.setEnabled(!danmakuSettings.enabled)
+  fun persistDanmakuSettings(next: DanmakuSettings) {
+    interactionScope.launch { danmakuSettingsStore.setSettings(next) }
+  }
+
+  fun activatePanelItem() {
+    when (activePanel) {
+      PlayerPanel.Main -> when (panelFocusIndex) {
+        0 -> openPanel(PlayerPanel.Quality)
+        1 -> openPanel(PlayerPanel.Danmaku)
+        2 -> openPanel(PlayerPanel.Speed)
       }
-      FeaturedControl.Speed -> {
+      PlayerPanel.Quality -> {
+        val info = playerHandle.infoState.value ?: return
+        val quality = info.qualities.getOrNull(panelFocusIndex) ?: return
+        sessionQualityId = quality.id
+        activePanel = PlayerPanel.None
+      }
+      PlayerPanel.Danmaku -> when (panelFocusIndex) {
+        0 -> persistDanmakuSettings(danmakuSettings.copy(enabled = !danmakuSettings.enabled))
+        5 -> persistDanmakuSettings(danmakuSettings.copy(allowTop = !danmakuSettings.allowTop))
+        6 -> persistDanmakuSettings(danmakuSettings.copy(allowBottom = !danmakuSettings.allowBottom))
+        else -> Unit
+      }
+      PlayerPanel.Speed -> {
+        playbackSpeed = PlayerSpeedOptions.getOrNull(panelFocusIndex) ?: playbackSpeed
+        playerHandle.player?.setPlaybackSpeed(playbackSpeed)
+        activePanel = PlayerPanel.None
+      }
+      else -> Unit
+    }
+    showControls()
+  }
+
+  fun adjustPanelItem(delta: Int): Boolean {
+    if (activePanel != PlayerPanel.Danmaku) return false
+    val next = adjustDanmakuSettings(danmakuSettings, panelFocusIndex, delta) ?: return false
+    persistDanmakuSettings(next)
+    showControls()
+    return true
+  }
+
+  /** 控件行确认：与普通播放同一套六项语义（点赞 / 播放暂停 / 画质 / 弹幕 / 倍速 / 设置）。 */
+  fun activateControl(control: PlayerControl) {
+    when (control) {
+      PlayerControl.Like -> tripleActions.toggleLike()
+      PlayerControl.PlayPause -> togglePlayPause()
+      PlayerControl.Quality -> openPanel(PlayerPanel.Quality)
+      PlayerControl.Danmaku -> persistDanmakuSettings(danmakuSettings.copy(enabled = !danmakuSettings.enabled))
+      PlayerControl.Speed -> {
         val currentIndex = PlayerSpeedOptions
-          .indexOfFirst { abs(it - playbackSpeed) < SpeedMatchTolerance }
-          .takeIf { it >= 0 } ?: 0
+          .indexOfFirst { speed -> abs(speed - playbackSpeed) < SpeedMatchTolerance }
+          .takeIf { index -> index >= 0 } ?: 0
         playbackSpeed = PlayerSpeedOptions[(currentIndex + 1) % PlayerSpeedOptions.size]
         playerHandle.player?.setPlaybackSpeed(playbackSpeed)
       }
+      PlayerControl.Settings -> openPanel(PlayerPanel.Main)
     }
     showControls()
   }
@@ -536,7 +605,7 @@ private fun FeaturedInlineFeed(
             if (confirmPressArmed) {
               confirmPressArmed = false
               val likeControlPress =
-                focusArea == FeaturedFocusArea.Control && focusedControl == FeaturedControl.Like
+                focusArea == FeaturedFocusArea.Control && focusedControl == PlayerControl.Like
               tripleActions.onPressEnd(armShortLike = likeControlPress)
               if (!likeControlPress) {
                 togglePlayPause()
@@ -550,25 +619,53 @@ private fun FeaturedInlineFeed(
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
         }
-        // vc151：清晰度面板打开时接管按键（同普通播放页的设置面板操作口径）。
-        if (qualityPanelOpen) {
+        // UIUX-01：设置面板打开时接管按键，规则与普通播放页逐条一致（左=回上级，右=进下一级/调整）。
+        if (activePanel != PlayerPanel.None) {
           return@onPreviewKeyEvent when (event.key) {
-            Key.Back, Key.Menu, Key.DirectionLeft -> {
-              qualityPanelOpen = false
+            Key.Back, Key.Menu -> {
+              activePanel = PlayerPanel.None
               showControls()
+              true
+            }
+            Key.DirectionLeft -> {
+              when (activePanel) {
+                PlayerPanel.Quality,
+                PlayerPanel.Speed -> {
+                  panelFocusIndex = 0
+                  activePanel = PlayerPanel.Main
+                  showControls()
+                }
+                PlayerPanel.Danmaku -> {
+                  if (!adjustPanelItem(-1)) {
+                    panelFocusIndex = 0
+                    activePanel = PlayerPanel.Main
+                    showControls()
+                  }
+                }
+                else -> {
+                  activePanel = PlayerPanel.None
+                  showControls()
+                }
+              }
+              true
+            }
+            Key.DirectionRight -> {
+              when {
+                activePanel == PlayerPanel.Main -> activatePanelItem()
+                activePanel == PlayerPanel.Danmaku -> adjustPanelItem(1)
+              }
               true
             }
             Key.DirectionUp -> {
-              moveQualityFocus(-1)
+              movePanelFocus(-1)
               true
             }
             Key.DirectionDown -> {
-              moveQualityFocus(1)
+              movePanelFocus(1)
               true
             }
             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-              pickFocusedQuality()
-              showControls()
+              activatePanelItem()
               true
             }
             else -> true
@@ -642,7 +739,12 @@ private fun FeaturedInlineFeed(
                 true
               }
               else -> {
-                moveBy(-1)
+                // UIUX-01：信息层已调出（菜单钉住/暂停）时，重按上不再切条，避免「以为在翻信息层却换了视频」。
+                if (infoPinned) {
+                  showControls()
+                } else {
+                  moveBy(-1)
+                }
                 true
               }
             }
@@ -705,7 +807,7 @@ private fun FeaturedInlineFeed(
           Key.Enter -> {
             when {
               focusArea == FeaturedFocusArea.Control -> {
-                if (focusedControl == FeaturedControl.Like) {
+                if (focusedControl == PlayerControl.Like) {
                   // 点赞键同样支持长按开三连：按下先挂判定，松手执行短按点赞。
                   confirmPressArmed = true
                   tripleActions.onPressStart(armShortLike = true)
@@ -806,6 +908,16 @@ private fun FeaturedInlineFeed(
             .align(Alignment.BottomStart)
             .padding(horizontal = BiliSpacing.Xxl),
         )
+        // UIUX-01：首次进入 3 秒内的按键提示（与普通播放同一组件），3 秒后自动退场。
+        if (firstEntryHintVisible) {
+          PlayerKeyHint(
+            text = stringResource(R.string.player_hint_featured_idle),
+            floating = true,
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .padding(bottom = BiliSizing.PlayerHintFloatingBottom),
+          )
+        }
       }
 
       // 信息层：只有一套渲染分支，自动亮起 / 菜单钉住 / 切条 / 播完共用；
@@ -822,37 +934,65 @@ private fun FeaturedInlineFeed(
               .fillMaxWidth()
               .align(Alignment.TopStart)
               .background(
-                // 顶部 scrim：前 72% 保持 OverlayStrong 不衰减，保证标题压得住视频大字号字幕与弹幕。
+                // 顶部 scrim：前 60% 保持 OverlayStrong，再用 OverlayMedium 接一段，标题压得住视频又不切硬边。
                 Brush.verticalGradient(
                   colorStops = arrayOf(
                     0.0f to BiliColors.OverlayStrong,
-                    0.72f to BiliColors.OverlayStrong,
+                    0.60f to BiliColors.OverlayStrong,
+                    0.85f to BiliColors.OverlayMedium,
                     1.0f to BiliColors.OverlayTransparent,
                   ),
                 ),
               )
-              .padding(horizontal = BiliSpacing.Xxl, vertical = BiliSpacing.Xxl),
+              .padding(
+                start = BiliSizing.PlayerOverlayHorizontalPadding,
+                top = BiliSizing.PlayerTopPadding,
+                end = BiliSizing.PlayerOverlayHorizontalPadding,
+              ),
           ) {
-            Text(
-              text = convertChineseText(currentVideo.title),
-              color = LocalHomeColors.current.textPrimary,
-              fontSize = BiliTypography.ScreenTitle,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(BiliSpacing.Sm))
-            Text(
-              text = listOf(
-                convertChineseText(currentVideo.ownerName),
-                currentVideo.durationText(),
-                stringResource(R.string.featured_info_views, currentVideo.view),
-              ).filter { text -> text.isNotBlank() }.joinToString(separator = MetaSeparator),
-              color = LocalHomeColors.current.textSecondary,
-              fontSize = BiliTypography.PlayerMeta,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            // UIUX-01：切条时标题/meta 做 160ms crossfade（视频画面本身保持硬切，不加转场开销）。
+            Crossfade(
+              targetState = currentVideo,
+              animationSpec = tween(durationMillis = BiliMotion.PlayerMediaSwitchFadeMs),
+              label = "featured-info",
+            ) { video ->
+              Column {
+                Text(
+                  text = convertChineseText(video.title),
+                  color = BiliColors.TextPrimary,
+                  fontSize = BiliTypography.PlayerTitle,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(BiliSpacing.Sm))
+                // UIUX-01：meta 行与普通播放同一套玩家信息条目（UP 主 / 时长 / 播放量，同一图标尺寸与字级）。
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  val owner = convertChineseText(video.ownerName)
+                  if (owner.isNotBlank()) {
+                    PlayerMetaItem(
+                      iconRes = R.drawable.ic_player_up,
+                      text = owner,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
+                  }
+                  PlayerMetaItem(iconRes = R.drawable.ic_player_duration, text = video.durationText())
+                  if (video.view > 0) {
+                    PlayerMetaItem(
+                      iconRes = R.drawable.ic_video_play_count,
+                      text = stringResource(
+                        R.string.player_meta_view_count,
+                        video.view.formatCompactCountText(),
+                      ),
+                    )
+                  }
+                }
+              }
+            }
           }
 
           // 底部操作层：进度条 + 时间 / 控件行 / 提示（vc151：与普通播放页同一套控件语义）
@@ -861,84 +1001,94 @@ private fun FeaturedInlineFeed(
               .fillMaxWidth()
               .align(Alignment.BottomStart)
               .background(
+                // 与普通播放同一条底部 scrim，控件行始终压在足够暗的一层上（文字对比度 ≥4.5:1）。
                 Brush.verticalGradient(
                   colorStops = arrayOf(
                     0.0f to BiliColors.OverlayTransparent,
-                    0.28f to BiliColors.OverlayStrong,
+                    0.16f to BiliColors.OverlayMedium,
+                    0.42f to BiliColors.OverlayStrong,
                     1.0f to BiliColors.OverlayStrong,
                   ),
                 ),
               )
-              .padding(horizontal = BiliSpacing.Xxl, vertical = BiliSpacing.Xxl),
+              .padding(
+                start = BiliSizing.PlayerOverlayHorizontalPadding,
+                top = BiliSpacing.Xl,
+                end = BiliSizing.PlayerOverlayHorizontalPadding,
+                bottom = BiliSizing.PlayerBottomPadding,
+              ),
           ) {
             Column {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                  text = formatFeaturedTime(previewPositionMs ?: playerHandle.positionState.value),
-                  color = LocalHomeColors.current.textPrimary,
-                  fontSize = BiliTypography.Body,
-                  fontWeight = FontWeight.Bold,
+              PlayerProgressRow(
+                positionState = playerHandle.positionState,
+                durationState = playerHandle.durationState,
+                bufferedPercentageState = playerHandle.bufferedState,
+                airJumpSegments = airJumpSegments,
+                isFocused = focusArea == FeaturedFocusArea.Progress,
+                previewPositionMs = previewPositionMs,
+              )
+              Spacer(modifier = Modifier.height(BiliSpacing.Lg))
+              // UIUX-01：控件行复用普通播放的 PlayerControlRow，项数与顺序完全同源。
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                PlayerControlRow(
+                  playing = playerHandle.isPlayingState.value,
+                  liked = tripleActions.liked,
+                  danmakuEnabled = danmakuSettings.enabled,
+                  speed = playbackSpeed,
+                  focusedControl = if (focusArea == FeaturedFocusArea.Control) focusedControl else null,
+                  chargeProgress = tripleActions.chargeProgress,
+                  onActivate = { control -> activateControl(control) },
                 )
-                Spacer(modifier = Modifier.width(BiliSpacing.Sm))
-                TvProgressBar(
-                  positionState = playerHandle.positionState,
-                  durationState = playerHandle.durationState,
-                  bufferedPercentageState = playerHandle.bufferedState,
-                  airJumpSegments = airJumpSegments,
-                  isFocused = focusArea == FeaturedFocusArea.Progress,
-                  previewPositionMs = previewPositionMs,
-                  modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(BiliSpacing.Sm))
-                Text(
-                  text = formatFeaturedTime(playerHandle.durationState.value),
-                  color = LocalHomeColors.current.textSecondary,
-                  fontSize = BiliTypography.Body,
-                )
+                Spacer(modifier = Modifier.weight(1f))
+                if (abs(playbackSpeed - 1f) > SpeedMatchTolerance) {
+                  Text(
+                    text = formatFeaturedSpeed(playbackSpeed),
+                    color = BiliColors.BiliPink,
+                    fontSize = BiliTypography.PlayerSettingValue,
+                    fontWeight = FontWeight.Medium,
+                  )
+                }
               }
               Spacer(modifier = Modifier.height(BiliSpacing.Md))
-              FeaturedControlBar(
-                playing = playerHandle.isPlayingState.value,
-                liked = tripleActions.liked,
-                favorited = tripleActions.favorited,
-                chargeProgress = tripleActions.chargeProgress,
-                danmakuEnabled = danmakuSettings.enabled,
-                speed = playbackSpeed,
-                focusedControl = if (focusArea == FeaturedFocusArea.Control) focusedControl else null,
-                onActivate = { control -> activateControl(control) },
-              )
-              Spacer(modifier = Modifier.height(BiliSpacing.Sm))
-              Text(
-                text = buildHintText(
+              // UIUX-01：hint 用两界面共用的 PlayerKeyHint；信息层调出后文案切换为控件导航口诀。
+              PlayerKeyHint(
+                text = stringResource(
+                  if (infoPinned) R.string.player_hint_featured_controls else R.string.player_hint_featured_idle,
+                ) + "  ·  " + buildHintText(
                   completionBehavior = completionBehavior,
                   index = currentIndex,
                   total = videos.size,
                   stateText = stateText,
                 ),
-                color = LocalHomeColors.current.textSecondary,
-                fontSize = BiliTypography.Body,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
               )
             }
           }
         }
       }
 
-      // vc151：清晰度面板与普通播放页同一个组件（同一个视觉、同一套操作），只把数据源换成精选内嵌播放器。
-      if (qualityPanelOpen) {
+      // UIUX-01：精选与普通播放共用同一个设置面板组件、同一套面板操作；精选只展示三条播放设置。
+      if (activePanel != PlayerPanel.None) {
         val playbackInfo = playerHandle.infoState.value
         if (playbackInfo != null) {
           PlayerSettingsPanel(
-            activePanel = PlayerPanel.Quality,
-            focusedIndex = qualityFocusIndex,
+            activePanel = activePanel,
+            focusedIndex = panelFocusIndex,
             info = playbackInfo,
             currentCodecText = "",
             playbackSpeed = playbackSpeed,
             danmakuSettings = danmakuSettings,
+            mainRows = FeaturedMainRows,
             onRowClick = { index ->
-              qualityFocusIndex = index
-              pickFocusedQuality()
+              panelFocusIndex = index
+              activatePanelItem()
+              showControls()
+            },
+            onRowAdjust = { index, delta ->
+              panelFocusIndex = index
+              adjustPanelItem(delta)
               showControls()
             },
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -1005,22 +1155,21 @@ private fun buildHintText(  completionBehavior: FeaturedCompletionBehavior,
   } + stateText.takeIf { text -> text.isNotBlank() }?.let { text -> "  ·  $text" }.orEmpty()
 }
 
-/** 位置/时长显示：mm:ss / h:mm:ss，与全屏播放器同一格式。 */
-private fun formatFeaturedTime(positionMs: Long): String {
-  val totalSeconds = (positionMs.coerceAtLeast(0L) / 1000L)
-  val hours = totalSeconds / 3600L
-  val minutes = (totalSeconds % 3600L) / 60L
-  val seconds = totalSeconds % 60L
-  return if (hours > 0L) {
-    "%d:%02d:%02d".format(hours, minutes, seconds)
-  } else {
-    "%02d:%02d".format(minutes, seconds)
-  }
-}
-
 private const val FeaturedLoadMoreFocusThreshold = 2
 private const val FeaturedSeekStepMs = 10_000L
-private const val MetaSeparator = "  ·  "
+
+/** 精选设置面板的一级列表：只保留三条播放设置，内容入口（选集/UP/相关）是普通播放的场景特权。 */
+private val FeaturedMainRows = PlayerMainRow.SettingsOnly
+
+/** 倍速角标：1.25X 这类值按两位小数内取整，与普通播放页的档位文案口径一致。 */
+private fun formatFeaturedSpeed(speed: Float): String {
+  val rounded = kotlin.math.round(speed * 100f) / 100f
+  return if (abs(rounded - rounded.toInt().toFloat()) < 0.001f) {
+    "${rounded.toInt()}.0X"
+  } else {
+    "${rounded}X"
+  }
+}
 
 /** 片源比例未知时按 16:9 处理：避免首帧前后多一次 SurfaceView 尺寸跳变。 */
 private const val FeaturedDefaultAspect = 16f / 9f

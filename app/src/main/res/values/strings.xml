@@ -187,6 +187,8 @@
     <string name="player_control_back">&#x8FD4;&#x56DE;</string>
     <string name="player_control_play_pause">&#x64AD;&#x653E;&#x002F;&#x6682;&#x505C;</string>
     <string name="player_control_like">&#x70B9;&#x8D5E;</string>
+    <string name="player_control_danmaku">弹幕</string>
+    <string name="player_control_speed">倍速</string>
     <!-- vc149 播放页三连（点赞 / 投币 / 收藏） -->
     <string name="player_triple_title">&#x4E00;&#x952E;&#x4E09;&#x8FDE;</string>
     <string name="player_triple_coin">&#x6295;&#x5E01;</string>
@@ -282,6 +284,12 @@
   <string name="featured_hint_loop">播完自动重播  %1$s</string>
     <string name="featured_hint_auto_next">播完自动播下一条  %1$s</string>
     <string name="featured_hint_manual">播完按确认键播下一条  %1$s</string>
+    <!-- UIUX-01：两界面共用同一按键提示组件 -->
+    <string name="player_hint_featured_idle">上下切换视频 · 菜单键展开控件</string>
+    <string name="player_hint_featured_controls">上下：控件 → 进度 → 视频</string>
+    <string name="player_hint_player_controls">上：聚焦进度条 · 下：收起控件</string>
+    <string name="player_hint_danmaku_on">弹幕开</string>
+    <string name="player_hint_danmaku_off">弹幕关</string>
     <string name="settings_featured_completion_title">精选播完后</string>
     <string name="settings_featured_completion_description">控制精选页刷视频时本条播完后的动作。</string>
     <string name="settings_featured_completion_loop">重播本条</string>

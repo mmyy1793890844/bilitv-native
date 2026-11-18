@@ -237,6 +237,8 @@ fun PlayerScreen(
   val playbackBufferedPercentageState = remember { mutableLongStateOf(0L) }
   var danmakuSyncToken by remember { mutableLongStateOf(0L) }
   var playbackPaused by remember { mutableStateOf(false) }
+  // UIUX-01：用户主动点/按「播放」时，控件层保留到 4s 自动隐藏（与精选信息层同一反馈语言）。
+  var keepControlsOnNextPlay by remember { mutableStateOf(false) }
   var playerActuallyPlaying by remember { mutableStateOf(false) }
   var lastPlaybackExitBackPressMs by remember { mutableLongStateOf(0L) }
   var playbackExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
@@ -805,9 +807,10 @@ fun PlayerScreen(
       showControls()
       saveAndReportProgress()
     } else {
+      keepControlsOnNextPlay = true
       player.play()
       playbackPaused = false
-      hideControlsForPlayback()
+      showControls()
     }
   }
 
@@ -899,7 +902,7 @@ fun PlayerScreen(
   fun panelItemCount(): Int {
     val info = (playerState as? PlayerScreenState.Ready)?.info
     return when (activePanel) {
-      PlayerPanel.Main -> 3
+      PlayerPanel.Main -> PlayerMainRow.Full.size
       PlayerPanel.Quality -> info?.qualities?.size?.coerceAtLeast(1) ?: 1
       PlayerPanel.Danmaku -> 7
       PlayerPanel.Speed -> PlayerSpeedOptions.size
@@ -935,6 +938,14 @@ fun PlayerScreen(
         0 -> openPanel(PlayerPanel.Quality)
         1 -> openPanel(PlayerPanel.Danmaku)
         2 -> openPanel(PlayerPanel.Speed)
+        3 -> openPanel(PlayerPanel.Episodes)
+        4 -> openUpVideos(UpVideoOrderLatest)
+        5 -> openVideoListPanel(
+          panel = PlayerPanel.RelatedVideos,
+          defaultFocusedIndex = 0,
+        ) {
+          videoRepository.getRelatedVideos(displayRequest.bvid)
+        }
       }
       PlayerPanel.Quality -> {
         val quality = info.qualities.getOrNull(focusedPanelIndex) ?: return
@@ -1007,13 +1018,7 @@ fun PlayerScreen(
 
   fun adjustFocusedDanmakuSetting(delta: Int): Boolean {
     if (activePanel != PlayerPanel.Danmaku) return false
-    val next = when (focusedPanelIndex) {
-      1 -> danmakuSettings.copy(opacity = stepFloat(danmakuSettings.opacity, DanmakuOpacityOptions, delta))
-      2 -> danmakuSettings.copy(fontSize = stepInt(danmakuSettings.fontSize, DanmakuFontSizeOptions, delta))
-      3 -> danmakuSettings.copy(area = stepFloat(danmakuSettings.area, DanmakuAreaOptions, delta))
-      4 -> danmakuSettings.copy(speed = stepInt(danmakuSettings.speed, DanmakuSpeedOptions, delta))
-      else -> return false
-    }
+    val next = adjustDanmakuSettings(danmakuSettings, focusedPanelIndex, delta) ?: return false
     persistDanmakuSettings(next)
     showControls()
     return true
@@ -1079,22 +1084,39 @@ fun PlayerScreen(
 	    showControls()
 	  }
 
+  /** 倍速一键循环：与精选页同一档位表、同一取整口径，1.0x 起按 0.5/0.75/1.0/1.25/1.5/2.0 轮转。 */
+  fun cyclePlaybackSpeed() {
+    val currentIndex = PlayerSpeedOptions
+      .indexOfFirst { speed -> abs(speed - playbackSpeed) < SpeedMatchTolerance }
+      .takeIf { index -> index >= 0 }
+      ?: PlayerSpeedOptions.indexOf(1f)
+    playbackSpeed = PlayerSpeedOptions[(currentIndex + 1) % PlayerSpeedOptions.size]
+    player.setPlaybackSpeed(playbackSpeed)
+    showControls()
+  }
+
   fun activateFocusedControl() {
     when (focusedControl) {
       // vc149：鼠标/触摸点按点赞键 = 短按点赞；长按三连走遥控器按键路径（onPressStart/End）。
       PlayerControl.Like -> tripleActions.toggleLike()
-      PlayerControl.Settings -> openPanel(PlayerPanel.Main)
-      PlayerControl.Episodes -> openPanel(PlayerPanel.Episodes)
-      PlayerControl.Up -> openUpVideos(UpVideoOrderLatest)
-      PlayerControl.Related -> {
-        openVideoListPanel(
-          panel = PlayerPanel.RelatedVideos,
-          defaultFocusedIndex = 0,
-        ) {
-          videoRepository.getRelatedVideos(displayRequest.bvid)
-        }
+      // UIUX-01：普通播放补上播放/暂停键，行为和精选的同一颗按钮完全一致（同一个 togglePlayback）。
+      PlayerControl.PlayPause -> togglePlayback()
+      PlayerControl.Quality -> openPanel(PlayerPanel.Quality)
+      PlayerControl.Danmaku -> {
+        persistDanmakuSettings(danmakuSettings.copy(enabled = !danmakuSettings.enabled))
+        showControls()
       }
+      PlayerControl.Speed -> cyclePlaybackSpeed()
+      PlayerControl.Settings -> openPanel(PlayerPanel.Main)
     }
+  }
+
+  /** 触摸/鼠标直接点某颗控件：先把焦点落到它，再走与遥控器完全同一条激活路径。 */
+  fun activateControlFromUi(control: PlayerControl) {
+    progressFocused = false
+    focusedControl = control
+    activateFocusedControl()
+    showControls()
   }
 
   fun openTouchPanel(panel: PlayerPanel) {
@@ -1170,7 +1192,12 @@ fun PlayerScreen(
         playbackPaused = pausedByUser
         when {
           pausedByUser -> showControls()
-          isPlaying -> hideControlsForPlayback()
+          isPlaying -> if (keepControlsOnNextPlay) {
+            keepControlsOnNextPlay = false
+            showControls()
+          } else {
+            hideControlsForPlayback()
+          }
         }
       }
 
@@ -1743,6 +1770,9 @@ fun PlayerScreen(
             onlineCountText = onlineCountText,
             currentCodecText = currentCodecText,
             controlsVisible = controlsVisible,
+            playing = playerActuallyPlaying,
+            playbackSpeed = playbackSpeed,
+            onControlActivated = { control -> activateControlFromUi(control) },
             focusedControl = focusedControl,
             progressFocused = progressFocused,
             danmakuSettings = danmakuSettings,
@@ -1998,16 +2028,6 @@ private fun String.escapeXml(): String {
     .replace("\"", "&quot;")
     .replace("<", "&lt;")
     .replace(">", "&gt;")
-}
-
-private fun stepFloat(current: Float, values: List<Float>, delta: Int): Float {
-  val index = values.indexOf(current).takeIf { it >= 0 } ?: values.indexOfFirst { it >= current }.takeIf { it >= 0 } ?: 0
-  return values[(index + delta).coerceIn(0, values.lastIndex)]
-}
-
-private fun stepInt(current: Int, values: List<Int>, delta: Int): Int {
-  val index = values.indexOf(current).takeIf { it >= 0 } ?: values.indexOfFirst { it >= current }.takeIf { it >= 0 } ?: 0
-  return values[(index + delta).coerceIn(0, values.lastIndex)]
 }
 
 private fun VideoSummary.toPlaybackRequest(): PlaybackRequest {
@@ -2473,6 +2493,7 @@ private enum class PlayerTouchDragMode {
 }
 
 private const val SeekStepMs = 10_000L
+private const val SpeedMatchTolerance = 0.001f
 private const val TouchSeekRangeMs = 90_000L
 private const val TouchSpeedBoostRate = 2.0f
 private const val TouchDefaultBrightness = 0.5f
@@ -2490,7 +2511,3 @@ private const val AirJumpCompletionToastSuppressMs = 1_500L
 private const val AirJumpRewindResetThresholdMs = 2_000L
 private const val AirJumpRewindResetLeadMs = 1_000L
 private const val PlayerDanmakuLogTag = "BiliTVNative:Danmaku"
-private val DanmakuOpacityOptions = listOf(0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f)
-private val DanmakuFontSizeOptions = listOf(16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36)
-private val DanmakuAreaOptions = listOf(0.25f, 0.5f, 0.75f, 1.0f)
-private val DanmakuSpeedOptions = listOf(3, 4, 5, 6, 7)

@@ -16,7 +16,11 @@ object BiliColors {
   val SurfaceSelected = Color(0xFF302833)
   val OverlayScrim = Color(0xE6000000)
   val OverlayStrong = Color(0xCC000000)
+  /** 渐变中段：OverlayStrong → OverlayMedium → Transparent，避免 2 段线性渐变在暗场出现硬边。 */
+  val OverlayMedium = Color(0x80000000)
   val OverlayTransparent = Color(0x00000000)
+  /** 按键提示胶囊底色：非纯黑（#1F1F1F），叠在视频上也不会形成死黑硬边。 */
+  val PlayerHintSurface = Color(0xCC1F1F1F)
   val ProgressTrack = Color(0x4DFFFFFF)
   val ProgressBuffered = Color(0x3DFFFFFF)
   val PlayerPanel = Color(0xF21F1F1F)
@@ -213,6 +217,11 @@ object BiliSizing {
   val PlayerMiniProgressHeight = 3.dp
   val PlayerControlIconButtonSize = 60.dp
   val PlayerControlIconSize = 36.dp
+  // UIUX-01：两界面共用同一控件行间距/提示胶囊，禁止各页面分别写 dp
+  val PlayerControlRowSpacing = 24.dp
+  val PlayerHintHorizontalPadding = 14.dp
+  val PlayerHintVerticalPadding = 6.dp
+  val PlayerHintFloatingBottom = 64.dp
   val PlayerStatusMinWidth = 84.dp
   val PlayerSettingsPanelWidth = 350.dp
   val PlayerContentPanelWidth = 500.dp
@@ -322,6 +331,9 @@ object BiliMotion {
   const val FocusSpringDampingRatio = 0.86f
   const val FocusSpringStiffness = 560f
   const val PlayerControlsAutoHideMs = 4_000L
+  // UIUX-01：首次进入精选的按键提示停留时长；切条时信息层 crossfade 时长
+  const val PlayerHintFirstEntryMs = 3_000L
+  const val PlayerMediaSwitchFadeMs = 160
   const val PlayerProgressUpdateMs = 500L
   const val PlayerSeekPreviewAutoCommitMs = 1_200L
   // vc149 三连：进入长按判定 / 充能转圈时长 / 结果提示停留
