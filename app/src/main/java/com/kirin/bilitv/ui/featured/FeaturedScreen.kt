@@ -574,11 +574,20 @@ private fun FeaturedInlineFeed(
     onMoveLeftToNav()
   }
 
+  // UIUX-01：预测性返回（targetSdk 36）下 Back 键不再走 onPreviewKeyEvent，必须在这里先处理面板/菜单，
+  // 否则「面板开着按返回」会直接退出精选页——和普通播放页的 closePanelOrControls 行为不一致。
   BackHandler {
-    if (sidebarRevealed) {
-      onCollapseSidebar()
-    } else {
-      backToSidebar()
+    when {
+      activePanel != PlayerPanel.None -> {
+        activePanel = PlayerPanel.None
+        showControls()
+      }
+      tripleActions.menuVisible -> {
+        tripleActions.closeMenu()
+        showControls()
+      }
+      sidebarRevealed -> onCollapseSidebar()
+      else -> backToSidebar()
     }
   }
 
