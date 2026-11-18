@@ -115,6 +115,8 @@ import com.kirin.bilitv.ui.player.PlayerScreen
 import com.kirin.bilitv.ui.search.SearchFocusState
 import com.kirin.bilitv.ui.search.SearchScreen
 import com.kirin.bilitv.ui.search.SearchViewModel
+import com.kirin.bilitv.ui.settings.AppUpdateController
+import com.kirin.bilitv.ui.settings.AppUpdateDialog
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.settings.SettingsScreen
 import com.kirin.bilitv.ui.theme.BiliColors
@@ -292,6 +294,13 @@ fun BiliTvApp(
   var lastNonSettingsDestination by remember { mutableStateOf(AppDestination.Recommend) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+
+  // BT-UPDATE-01：内建更新只在设置页里按需触发，不进入首页冷启路径。
+  val appUpdateController = remember { AppUpdateController(localizedContext) }
+  var updateDialogVisible by remember { mutableStateOf(false) }
+  DisposableEffect(appUpdateController) {
+    onDispose { appUpdateController.close() }
+  }
 
   // P0：记录进入设置前的页面，设置页按返回时回到这里（精选/主页/推荐）。
   LaunchedEffect(selectedDestination, accountSelected) {
@@ -1108,11 +1117,23 @@ fun BiliTvApp(
                       appSettingsStore.setHomeSectionEnabled(section, enabled)
                     }
 	                  },
+                  onCheckUpdate = { updateDialogVisible = true },
+                  updateRowValue = stringResource(
+                    R.string.settings_update_row_value,
+                    appUpdateController.rowValueVersion,
+                  ),
 	                )
 	              }
 	            }
 	        }
-	        if (playbackSharedTransitionActive) {
+	        if (updateDialogVisible) {
+          // 独立窗口渲染，焦点与返回键都收在更新面板内，不会穿透到设置列表。
+          AppUpdateDialog(
+            controller = appUpdateController,
+            onDismiss = { updateDialogVisible = false },
+          )
+        }
+        if (playbackSharedTransitionActive) {
           Box(
             modifier = Modifier
               .fillMaxSize()

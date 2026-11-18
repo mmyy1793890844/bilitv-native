@@ -71,6 +71,8 @@ fun SettingsScreen(
   onAutoConfirmOnFocusChange: (Boolean) -> Unit,
   onAutoRefreshOnSwitchChange: (Boolean) -> Unit,
   onHomeSectionEnabledChange: (HomeSection, Boolean) -> Unit,
+  onCheckUpdate: () -> Unit,
+  updateRowValue: String,
 ) {
   val settingsListState = rememberLazyListState()
   val coroutineScope = rememberCoroutineScope()
@@ -98,6 +100,7 @@ fun SettingsScreen(
       SettingsItemFeaturedCompletionBehavior to FocusRequester(),
       SettingsItemAutoConfirmOnFocus to FocusRequester(),
       SettingsItemAutoRefreshOnSwitch to FocusRequester(),
+      SettingsItemAppUpdate to FocusRequester(),
       SettingsItemVisualPerformanceMode to FocusRequester(),
       SettingsItemLiquidGlassCards to FocusRequester(),
       SettingsItemHomeThemeVariant to FocusRequester(),
@@ -111,11 +114,13 @@ fun SettingsScreen(
   fun focusSettingItem(itemIndex: Int, direction: Int = 0): Boolean {
     focusSettingJob?.cancel()
     focusSettingJob = coroutineScope.launch {
+      // 设置项编号与 LazyColumn 的 item 下标并不相等（中间有分组标题），
+      // 之前直接用编号去 scroll 会让「目标行还没被组合出来」→ requestFocus 落空 → 焦点卡死不动。
       settingsListState.scrollItemIntoComfortableView(
         index = if (itemIndex == SettingsItemPlaybackQuality) {
           SettingsItemPlaybackHeader
         } else {
-          itemIndex
+          lazyIndexForSettingItem(itemIndex)
         },
         direction = direction,
         fallbackItemHeightPx = settingsRowFallbackHeightPx,
@@ -186,6 +191,8 @@ fun SettingsScreen(
         onAboutSelected = {
           rightPanel = SettingsRightPanel.About
         },
+        onCheckUpdate = onCheckUpdate,
+        updateRowValue = updateRowValue,
         modifier = Modifier.weight(1f),
       )
       when (rightPanel) {
@@ -234,6 +241,8 @@ private fun SettingsBehaviorColumn(
   onAutoConfirmOnFocusChange: (Boolean) -> Unit,
   onAutoRefreshOnSwitchChange: (Boolean) -> Unit,
   onAboutSelected: () -> Unit,
+  onCheckUpdate: () -> Unit,
+  updateRowValue: String,
   modifier: Modifier = Modifier,
 ) {
   CompositionLocalProvider(LocalBringIntoViewSpec provides SettingsBringIntoViewSpec) {
@@ -553,6 +562,22 @@ private fun SettingsBehaviorColumn(
         modifier = Modifier.padding(top = BiliSpacing.Lg),
       )
     }
+    item(key = "app-update") {
+      SettingsActionRow(
+        title = stringResource(R.string.settings_update_title),
+        description = stringResource(R.string.settings_update_description),
+        value = updateRowValue,
+        modifier = Modifier
+          .focusRequester(focusRequesters.getValue(SettingsItemAppUpdate))
+          .settingsBoundaryKeys(
+            itemIndex = SettingsItemAppUpdate,
+            onMoveSettingFocus = onMoveSettingFocus,
+            onMoveLeftToNav = onMoveLeftToNav,
+          ),
+        onFocused = { onSettingFocused(SettingsItemAppUpdate) },
+        onClick = onCheckUpdate,
+      )
+    }
     item(key = "clear-cache") {
       SettingsActionRow(
         title = stringResource(R.string.settings_clear_cache_title),
@@ -642,9 +667,45 @@ private const val SettingsItemLiquidGlassCards = 13
 private const val SettingsItemHomeThemeVariant = 14
 private const val SettingsItemAutoConfirmOnFocus = 15
 private const val SettingsItemAutoRefreshOnSwitch = 16
+private const val SettingsItemAppUpdate = 17
 private const val SettingsItemClearCache = 18
 private const val SettingsItemChineseTextVariant = 19
 private const val SettingsItemAbout = 20
+
+/**
+ * LazyColumn 里真实的 item 顺序（null 表示分组标题这类不可聚焦的条目）。
+ * 焦点跳转必须按下标滚动，否则目标行可能还没被组合出来，requestFocus 会落空。
+ */
+private val SettingsLazyOrder = listOf(
+  SettingsItemPlaybackHeader,
+  SettingsItemPlaybackQuality,
+  SettingsItemPlaybackCodec,
+  SettingsItemSeekPreviewSprites,
+  SettingsItemAirJumpAssistant,
+  SettingsItemConfirmPlaybackExit,
+  SettingsItemAutoPlayNextEpisode,
+  SettingsItemAutoPlayRelatedVideo,
+  SettingsItemAutoReturnHomeOnCompletion,
+  SettingsItemShowClock,
+  SettingsItemShowMiniProgressBar,
+  SettingsItemFeaturedCompletionBehavior,
+  null, // UI/UX 分组标题
+  SettingsItemVisualPerformanceMode,
+  SettingsItemLiquidGlassCards,
+  SettingsItemHomeThemeVariant,
+  SettingsItemAutoConfirmOnFocus,
+  SettingsItemAutoRefreshOnSwitch,
+  null, // 系统设置分组标题
+  SettingsItemAppUpdate,
+  SettingsItemClearCache,
+  SettingsItemChineseTextVariant,
+  SettingsItemAbout,
+)
+
+private fun lazyIndexForSettingItem(itemIndex: Int): Int {
+  val position = SettingsLazyOrder.indexOf(itemIndex)
+  return if (position >= 0) position else itemIndex
+}
 
 private val SettingsFocusableItems = listOf(
   SettingsItemPlaybackQuality,
@@ -663,6 +724,7 @@ private val SettingsFocusableItems = listOf(
   SettingsItemHomeThemeVariant,
   SettingsItemAutoConfirmOnFocus,
   SettingsItemAutoRefreshOnSwitch,
+  SettingsItemAppUpdate,
   SettingsItemClearCache,
   SettingsItemChineseTextVariant,
   SettingsItemAbout,

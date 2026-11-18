@@ -173,6 +173,11 @@ object BiliSizing {
   val SettingsCodecValueWidth = 112.dp
   val SettingsHomeSectionGridHeight = 156.dp
   const val SettingsHomeSectionColumns = 4
+  // BT-UPDATE-01 内建更新面板
+  val SettingsUpdatePanelWidth = 640.dp
+  val SettingsUpdateProgressHeight = 6.dp
+  val SettingsUpdateButtonHeight = 52.dp
+  val SettingsUpdateButtonWidth = 160.dp
   val HomeSectionTabHeight = 40.dp
   val HomeSectionCapsuleHeight = 58.dp
   val HomeSectionCapsuleTopOffset = 6.dp

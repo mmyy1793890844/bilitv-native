@@ -343,4 +343,37 @@
   <string name="pgc_failed">加载失败，返回重试</string>
   <string name="pgc_opening">正在打开…</string>
   <string name="pgc_open_failed">剧集解析失败，请重试</string>
+  <!-- BT-UPDATE-01 内建自动更新（GitHub Release 更新源） -->
+  <string name="settings_update_title">检查更新</string>
+  <string name="settings_update_description">从 GitHub 更新源检查新版本，下载并校验通过后直接覆盖安装，登录与设置都会保留。</string>
+  <string name="settings_update_row_value">v%1$s</string>
+  <string name="settings_update_check">检查更新</string>
+  <string name="settings_update_retry">重试</string>
+  <string name="settings_update_install">安装新版</string>
+  <string name="settings_update_close">关闭</string>
+  <string name="settings_update_current">当前版本 v%1$s</string>
+  <string name="settings_update_checking">正在检查新版本…</string>
+  <string name="settings_update_up_to_date">已是最新版本 v%1$s</string>
+  <string name="settings_update_unsupported">新版需要更高的 Android 版本，当前电视继续使用 v%1$s</string>
+  <string name="settings_update_found">发现新版本 v%1$s · %2$s</string>
+  <string name="settings_update_downloading">正在下载 v%1$s… %2$d%%</string>
+  <string name="settings_update_ready">已下载并通过校验，可以安装 v%1$s</string>
+  <string name="settings_update_validating">正在校验安装包…</string>
+  <string name="settings_update_launcher_opened">已打开系统安装器，请在系统弹窗里确认覆盖安装</string>
+  <string name="settings_update_session_submitted">已提交系统安装会话，请在系统确认页继续安装</string>
+  <string name="settings_update_permission">已打开「允许安装未知应用」设置，授权后回来再点安装</string>
+  <string name="settings_update_error_network">网络不可用或超时，请检查电视网络后重试</string>
+  <string name="settings_update_error_http">更新源暂时不可用，请稍后重试</string>
+  <string name="settings_update_error_checksum">安装包校验未通过，已拒绝安装</string>
+  <string name="settings_update_error_metadata">更新信息格式不正确，已暂停更新</string>
+  <string name="settings_update_error_package">新版包名、版本或签名不匹配，已阻止安装</string>
+  <string name="settings_update_error_installer">无法拉起系统安装器，请稍后重试或改用 U 盘安装</string>
+  <string name="settings_update_notes">更新说明</string>
+  <string name="settings_update_hint">更新包来自 GitHub Release，会先校验 SHA-256 与安装包签名，校验不通过绝不安装。</string>
+  <string name="settings_update_short_checking">检查中</string>
+  <string name="settings_update_short_downloading">下载中</string>
+  <string name="settings_update_short_validating">校验中</string>
+  <string name="settings_update_short_submitted">已提交</string>
+  <string name="update_install_session_unavailable">系统安装会话无法打开确认页，请改用 U 盘安装</string>
+  <string name="update_install_session_failed">系统安装未完成（状态 %1$d），请改用 U 盘安装</string>
 </resources>

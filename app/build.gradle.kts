@@ -28,8 +28,8 @@ android {
     applicationId = "com.kirin.bilitv"
     minSdk = 23
     targetSdk = 36
-    versionCode = 155
-    versionName = "1.0.55"
+    versionCode = 162
+    versionName = "1.0.62"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     ndk {
@@ -57,6 +57,8 @@ android {
 
   buildFeatures {
     compose = true
+    // BT-UPDATE-01：更新面板需要读 BuildConfig 的当前版本号做比对
+    buildConfig = true
   }
 
   androidResources {

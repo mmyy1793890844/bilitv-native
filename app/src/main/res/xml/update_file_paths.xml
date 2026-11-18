@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- BT-UPDATE-01：更新包只放在应用私有 cache/updates，FileProvider 不暴露其他目录 -->
+<paths>
+    <cache-path
+        name="updates"
+        path="updates/" />
+</paths>
