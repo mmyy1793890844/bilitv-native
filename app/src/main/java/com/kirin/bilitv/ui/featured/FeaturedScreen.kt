@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -104,6 +105,16 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import kotlin.math.abs
 
+/**
+ * UIUX-01：精选页覆盖层（设置面板 / 三连菜单）对返回键的优先拦截。
+ * 壳层根节点的 onPreviewKeyEvent 比页面更早拿到 Back，所以在它调用 handleShellBack 之前先问这里：
+ * 返回 true = 覆盖层已消费（只关面板，不退页）；false = 没有覆盖层，走壳层原有退出逻辑。
+ */
+@Stable
+internal class FeaturedBackInterceptor {
+  var handler: (() -> Boolean)? = null
+}
+
 @Stable
 internal class FeaturedFocusState {
   var focusedVideoIndex by mutableIntStateOf(0)
@@ -136,6 +147,7 @@ internal fun FeaturedScreen(
   onCollapseSidebar: () -> Unit,
   contentFocusRequestKey: Int,
   stopPlaybackKey: Int = 0,
+  backInterceptor: FeaturedBackInterceptor? = null,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
 
@@ -190,6 +202,7 @@ internal fun FeaturedScreen(
     onCollapseSidebar = onCollapseSidebar,
     contentFocusRequestKey = contentFocusRequestKey,
     stopPlaybackKey = stopPlaybackKey,
+    backInterceptor = backInterceptor,
   )
 }
 
@@ -215,6 +228,7 @@ private fun FeaturedInlineFeed(
   onCollapseSidebar: () -> Unit,
   contentFocusRequestKey: Int,
   stopPlaybackKey: Int,
+  backInterceptor: FeaturedBackInterceptor? = null,
 ) {
   var activeIndex by rememberSaveable { mutableIntStateOf(0) }
   var manualNextToken by remember { mutableIntStateOf(0) }
@@ -574,23 +588,32 @@ private fun FeaturedInlineFeed(
     onMoveLeftToNav()
   }
 
-  // UIUX-01：targetSdk 36 预测性返回下，Back 同时会走「按键事件」和「OnBackPressedDispatcher」两条路；
-  // 若按键分支先改状态、dispatcher 分支再退页，就会「面板关了人也回首页」。这里统一把 Back 交给 BackHandler：
-  // 面板 → 三连菜单 → 侧栏 → 退出，预览按键分支对 Back 一律返回 false（见下方 onPreviewKeyEvent）。
-  // 面板/菜单的 BackHandler 放在后面注册，保证优先级高于兜底 handler。
-  BackHandler {
-    when {
-      sidebarRevealed -> onCollapseSidebar()
-      else -> backToSidebar()
+  // 壳层根节点的 Back 预览比页面更早触发，覆盖层要靠 FeaturedBackInterceptor 在壳层退出逻辑之前拦下来。
+  SideEffect {
+    backInterceptor?.handler = {
+      when {
+        activePanel != PlayerPanel.None -> {
+          activePanel = PlayerPanel.None
+          showControls()
+          true
+        }
+        tripleActions.menuVisible -> {
+          tripleActions.closeMenu()
+          showControls()
+          true
+        }
+        else -> false
+      }
     }
   }
-  BackHandler(enabled = tripleActions.menuVisible && activePanel == PlayerPanel.None) {
-    tripleActions.closeMenu()
-    showControls()
-  }
-  BackHandler(enabled = activePanel != PlayerPanel.None) {
-    activePanel = PlayerPanel.None
-    showControls()
+
+  // 兜底：手势返回 / 无覆盖层时维持精选页原有返回语义（侧栏展开先收侧栏）。
+  BackHandler {
+    if (sidebarRevealed) {
+      onCollapseSidebar()
+    } else {
+      backToSidebar()
+    }
   }
 
   val featuredPlayerAreaDescription = stringResource(R.string.featured_player_area)

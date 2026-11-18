@@ -95,6 +95,7 @@ import com.kirin.bilitv.ui.feed.UserFeedFocusState
 import com.kirin.bilitv.ui.feed.FavoritesFeedViewModel
 import com.kirin.bilitv.ui.history.HistoryBoardScreen
 import com.kirin.bilitv.ui.featured.FeaturedFocusState
+import com.kirin.bilitv.ui.featured.FeaturedBackInterceptor
 import com.kirin.bilitv.ui.featured.FeaturedScreen
 import com.kirin.bilitv.ui.featured.FeaturedViewModel
 import com.kirin.bilitv.ui.home.PgcHomeViewModel
@@ -291,6 +292,8 @@ fun BiliTvApp(
   // P0：设置页返回目标（进入设置前的页面）。
   // vc147 问题4：精选页第 1 次返回直接退出沉浸播放并回主页，播放键只用来暂停+收控件。
   var featuredStopPlaybackKey by remember { mutableIntStateOf(0) }
+  // UIUX-01：精选页覆盖层（设置面板/三连菜单）的返回优先权。壳层根预览先问它，避免面板开着按返回直接退页。
+  val featuredBackInterceptor = remember { FeaturedBackInterceptor() }
   var lastNonSettingsDestination by remember { mutableStateOf(AppDestination.Recommend) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
@@ -362,6 +365,10 @@ fun BiliTvApp(
       featuredSidebarFocusPending = false
       featuredSidebarShownAtMs = 0L
       featuredContentFocusKey += 1
+    }
+    // UIUX-01：离开精选页时清掉返回拦截器，避免旧页面的面板状态残留挡住其它页面的返回键。
+    if (destination != AppDestination.Featured) {
+      featuredBackInterceptor.handler = null
     }
     val destinationChanged = selectedDestination != destination
     if (!destinationChanged) {
@@ -854,7 +861,12 @@ fun BiliTvApp(
             // 根层先吃返回键：侧栏焦点在时系统/Compose 默认返回链路会被吞，这里直接兜住。
             .onPreviewKeyEvent { event ->
               if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
-                handleShellBack()
+                // UIUX-01：精选页覆盖层（设置面板/三连菜单）优先消费，只有它说「没开」才走壳层退页。
+                if (featuredBackInterceptor.handler?.invoke() == true) {
+                  true
+                } else {
+                  handleShellBack()
+                }
               } else {
                 false
               }
@@ -962,6 +974,7 @@ fun BiliTvApp(
                   onCollapseSidebar = ::dismissFeaturedSidebar,
                   contentFocusRequestKey = featuredContentFocusKey,
                   stopPlaybackKey = featuredStopPlaybackKey,
+                  backInterceptor = featuredBackInterceptor,
                 )
                 AppDestination.Search -> SearchScreen(
                   viewModel = searchViewModel,
