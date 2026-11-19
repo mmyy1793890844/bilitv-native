@@ -2,6 +2,7 @@ package com.kirin.bilitv.ui.featured
 
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -274,6 +275,11 @@ private fun FeaturedInlineFeed(
     )
   }
   var confirmPressArmed by remember { mutableStateOf(false) }
+  // vc152 问题C4：正常播放态返回只弹「再按一次退出」，不暂停、不亮信息页。
+  var exitConfirmToast by remember { mutableStateOf<Toast?>(null) }
+  DisposableEffect(Unit) {
+    onDispose { exitConfirmToast?.cancel() }
+  }
 
   val danmakuSettings by danmakuSettingsStore.settings.collectAsState(initial = DanmakuSettings())
   var danmakuEntries by remember { mutableStateOf<List<DanmakuEntry>>(emptyList()) }
@@ -364,6 +370,15 @@ private fun FeaturedInlineFeed(
     if (DiagControlLogs) {
       Log.i(DiagControlLogTag, "show sticky=$stickyMenu short=$shortAuto delay=$controlsHideDelayMs t=${SystemClock.elapsedRealtime()} ms")
     }
+  }
+
+  fun showExitConfirmToast() {
+    exitConfirmToast?.cancel()
+    exitConfirmToast = Toast.makeText(
+      tripleContext,
+      tripleContext.getString(R.string.featured_exit_confirm_toast),
+      Toast.LENGTH_SHORT,
+    ).also { it.show() }
   }
 
   fun hideControls() {
@@ -623,20 +638,18 @@ private fun FeaturedInlineFeed(
           showControls()
           true
         }
-        // B10：第一次返回暂停并亮信息层后，2 秒内第二次返回直接交给壳层回操作界面。
-        // 必须先于 controlsVisible 判断，否则第二次返回只会把信息层收起，永远退不出去。
-        exitBackArmed && now - lastBackAtMs <= BiliMotion.PlayerBackConfirmWindowMs -> false
-        // 已钉住的信息层（菜单键调出/已暂停）一次返回只关层；自动亮起的 2 秒层不算，
-        // 直接进入「暂停并武装退出」，保证从任意播放时刻都是两次返回离开。
-        controlsVisible && infoPinned -> {
+        // C1：信息页（菜单钉住 / 已暂停 / 自动亮起的短提示层）打开时，返回只关层，绝不暂停视频。
+        // 必须先于二次返回判断，否则 exitBackArmed 窗口会把「关层」抢走。
+        controlsVisible -> {
           exitBackArmed = false
           hideControls()
           true
         }
-        // B10：播放界面第一次返回只暂停并亮信息层，2 秒内再按才退出到操作界面。
+        // B10：第一次返回只提示并武装，2 秒内第二次返回交给壳层退出；
+        // C4：正常播放态不暂停、不亮信息页，只弹「再按一次退出」。
+        exitBackArmed && now - lastBackAtMs <= BiliMotion.PlayerBackConfirmWindowMs -> false
         playerHandle.player != null -> {
-          runCatching { playerHandle.player?.pause() }
-          showControls()
+          showExitConfirmToast()
           lastBackAtMs = now
           exitBackArmed = true
           true
@@ -662,21 +675,22 @@ private fun FeaturedInlineFeed(
         exitBackArmed = false
         showControls()
       }
-      // B10：暂停后 2 秒内第二次返回 → 回操作界面；先于 controlsVisible 判断。
+      // C1：信息页打开 → 只关层，不暂停、不武装退出。
+      controlsVisible -> {
+        exitBackArmed = false
+        hideControls()
+      }
+      // B10：二次返回窗口内第二次返回 → 退出精选（先于其它分支判断）。
       exitBackArmed && now - lastBackAtMs <= BiliMotion.PlayerBackConfirmWindowMs -> {
         exitBackArmed = false
         lastBackAtMs = 0L
         backToSidebar()
       }
-      controlsVisible && infoPinned -> {
-        exitBackArmed = false
-        hideControls()
-      }
       else -> {
+        // C4：正常播放态返回只提示「再按一次退出」，不暂停、不亮信息页。
+        showExitConfirmToast()
         lastBackAtMs = now
         exitBackArmed = true
-        runCatching { playerHandle.player?.pause() }
-        showControls()
       }
     }
   }
@@ -813,9 +827,9 @@ private fun FeaturedInlineFeed(
         }
         when (event.key) {
           Key.Menu -> {
-            if (menuOpen) {
+            // C1：信息页打开时菜单键只负责关闭（不暂停）；信息页收起时才用菜单键钉住调出。
+            if (controlsVisible) {
               hideControls()
-              focusArea = FeaturedFocusArea.Video
             } else {
               showControls(stickyMenu = true)
             }

@@ -110,6 +110,8 @@ internal fun RecommendScreen(
   // selectedSectionFocusRequester，切板块时同一个标签会短暂出现两个请求目标，
   // 是首页偶发双焦点/焦点丢失的来源之一。
   val tabFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+  // vc152 问题A：动漫/影视各保留一份滚动视口，跨栏目切换后回来仍停在原页码/原页内位置。
+  val pgcViewports = remember { mutableMapOf<String, PgcViewportState>() }
   fun tabRequesterFor(section: HomeSection): FocusRequester =
     tabFocusRequesters.getOrPut(section.key) { FocusRequester() }
   // vc144：顶部栏按「下」那一下会被顶部栏自己消费掉（只把焦点送进内容区），
@@ -154,8 +156,17 @@ internal fun RecommendScreen(
       onMoveLeftToNav = onMoveLeftToNav,
       onDirectionDown = {
         if (activeSection.isLive) {
-          liveEnterDownTick += 1
-          true
+          // vc152 问题B 回归修复：直播页是单容器焦点模型，这里必须显式把焦点送进内容区，
+          // 否则下键被吞、焦点仍停在顶部栏，pageFocused=false，整个直播列表一块焦点环都画不出来。
+          // 之前版本只 tick 不 requestFocus，正是「一往下移焦点就消失」的根因。
+          val moved = runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
+          if (moved) {
+            liveEnterDownTick += 1
+            true
+          } else {
+            // requestFocus 失败时不要吞键，交回默认焦点搜索，至少让 D-pad 有去处。
+            false
+          }
         } else if (activeSection.isPgcModule) {
           runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
         } else {
@@ -215,6 +226,7 @@ internal fun RecommendScreen(
         // vc146：动漫 / 影视改为 PGC 横滑海报模块，原 newlist UGC 网格不再走这两个分区。
         activeSection.isPgcModule -> PgcSectionScreen(
           section = activeSection,
+          viewport = pgcViewports.getOrPut(activeSection.key) { PgcViewportState() },
           viewModel = pgcViewModel,
           contentFocusRequester = firstItemFocusRequester,
           restoreFocusRequestKey = restoreFocusRequestKey,

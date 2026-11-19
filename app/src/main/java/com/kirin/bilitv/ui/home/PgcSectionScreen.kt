@@ -97,6 +97,7 @@ private const val CardsPerRow = 7
 @Composable
 internal fun PgcSectionScreen(
   section: HomeSection,
+  viewport: PgcViewportState,
   viewModel: PgcHomeViewModel,
   contentFocusRequester: FocusRequester,
   restoreFocusRequestKey: Int,
@@ -130,29 +131,36 @@ internal fun PgcSectionScreen(
   val selectedRow = (sectionState?.selectedRow ?: 0).coerceIn(0, rows.lastIndex)
   val selectedIndex = sectionState?.selectedIndex ?: 0
 
-  val rowScrollStates = remember(section.key) { rows.associateWith { LazyListState() } }
+  // vc152 问题A 真根因：动漫/影视切换时整个 PgcSectionScreen 会换 section，
+  // 之前用 remember(section.key) 把行/页滚动状态建在组合内部，key 一换状态就销毁重建，
+  // 回到原栏目只能从 0 开始（表现为跳回第一页第一项、焦点框在屏幕外）。
+  // 现在把「每栏目一份」的滚动视口提升到 RecommendScreen 的常驻 store 里，组合重建也能原样取回。
+  val rowScrollStates = viewport.rowScrollStates
   // vc149 问题A：每行的「把选中卡滚进可视区」任务单独持有，后一次取消前一次，
   // 避免纵向移动和「换列/换行」两条路径同时 animateScrollToItem 打架。
   val rowRevealJobs = remember(section.key) { mutableMapOf<PgcRowType, Job>() }
-  // 每个板块独立保存自己的分页位置；旧实现不按 section.key 重置，
-  // 切到另一个板块时会复用上一板块的 ScrollState，出现跨板块位置残留。
-  val pageScroll = remember(section.key) { androidx.compose.foundation.ScrollState(0) }
+  val pageScroll = viewport.pageScroll
   val rowTops = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
   val rowHeights = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
   var viewportHeightPx by remember { mutableIntStateOf(0) }
+  var rowLayoutVersion by remember(section.key) { mutableIntStateOf(0) }
+  var viewportRestored by remember(section.key) { mutableStateOf(false) }
 
-  fun scrollToRow(rowIndex: Int) {
-    val row = rows.getOrNull(rowIndex) ?: return
-    val top = rowTops[row] ?: return
+  fun scrollToRow(rowIndex: Int, instant: Boolean = false): Boolean {
+    val row = rows.getOrNull(rowIndex) ?: return false
+    val top = rowTops[row] ?: return false
     val height = rowHeights[row] ?: 0f
     val viewport = viewportHeightPx.toFloat()
-    if (viewport <= 0f) return
+    if (viewport <= 0f) return false
     val paddingPx = with(density) { PageVerticalPadding.toPx() }
     val lower = top - paddingPx
     val upper = top + height + paddingPx - viewport
     val desired = if (lower > upper) lower else pageScroll.value.toFloat().coerceIn(lower, upper)
     val clamped = desired.coerceIn(0f, pageScroll.maxValue.toFloat())
-    scope.launch { pageScroll.animateScrollTo(clamped.toInt()) }
+    scope.launch {
+      if (instant) pageScroll.scrollTo(clamped.toInt()) else pageScroll.animateScrollTo(clamped.toInt())
+    }
+    return true
   }
 
   /** 把目标行滚到「选中卡所在页的页首」，保证高亮卡落在屏幕上的固定列。 */
@@ -229,9 +237,14 @@ internal fun PgcSectionScreen(
   // 这条只在「行变化」或「该行条数变化」时触发，不与左右移动的滚动作业抢同一个 Job。
   val activeRowType = rows[selectedRow]
   val activeRowCount = cardCount(rowStates[activeRowType])
-  LaunchedEffect(selectedRow, activeRowType, activeRowCount) {
+  LaunchedEffect(selectedRow, activeRowType, activeRowCount, rowLayoutVersion) {
     if (activeRowCount > 0 && selectedIndex in 0 until activeRowCount) {
       withFrameNanos { }
+      // vc152 问题A：栏目重新进入时行还没量过，先等 rowTops/rowHeights 到位，
+      // 再把纵向页位恢复回上次离开的位置；只做一次，之后交给 moveRow 维护。
+      if (!viewportRestored && scrollToRow(selectedRow, instant = true)) {
+        viewportRestored = true
+      }
       revealCard(activeRowType, selectedIndex)
     }
   }
@@ -297,7 +310,7 @@ internal fun PgcSectionScreen(
           state = rowStates[row],
           cardWidth = cardWidth,
           posterHeight = posterHeight,
-          listState = rowScrollStates.getValue(row),
+          listState = viewport.rowState(row),
           selected = pageFocused && selectedRow == rowIndex,
           // 数据变少（刷新/换页）时把画出来的高亮夹回有效范围，避免高亮直接消失。
           selectedIndex = when {
@@ -309,8 +322,15 @@ internal fun PgcSectionScreen(
           textSecondary = homeColors.textSecondary,
           accent = homeColors.accent,
           onPositioned = { top, height ->
+            val oldTop = rowTops[row]
+            val oldHeight = rowHeights[row]
             rowTops[row] = top
             rowHeights[row] = height
+            if (oldTop == null || oldHeight == null ||
+              kotlin.math.abs(top - oldTop) > 0.5f || kotlin.math.abs(height - oldHeight) > 0.5f
+            ) {
+              rowLayoutVersion += 1
+            }
           },
         )
       }
@@ -577,6 +597,18 @@ private suspend fun alignRowToPage(state: LazyListState, index: Int, animate: Bo
   } else {
     state.scrollToItem(pageStart)
   }
+}
+
+/**
+ * vc152 问题A：动漫/影视各自一份、跨组合重建仍存活的滚动视口。
+ * 由 RecommendScreen 的 remember 持有（页面常驻），PgcSectionScreen 只借用。
+ */
+internal class PgcViewportState {
+  val pageScroll = androidx.compose.foundation.ScrollState(0)
+  val rowScrollStates = mutableMapOf<PgcRowType, LazyListState>()
+
+  fun rowState(row: PgcRowType): LazyListState =
+    rowScrollStates.getOrPut(row) { LazyListState() }
 }
 
 private val BiliColorsScrim = Color(0xE6101014)
