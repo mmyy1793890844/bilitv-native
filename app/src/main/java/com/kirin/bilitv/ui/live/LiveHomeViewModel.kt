@@ -12,6 +12,7 @@ import com.kirin.bilitv.core.live.LiveRoomInfo
 import com.kirin.bilitv.core.live.LiveRoomSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,7 +75,7 @@ internal class LiveHomeViewModel(
     jobs[AreeRoomsJob]?.cancel()
     jobs[AreeRoomsJob] = viewModelScope.launch {
       val next = try {
-        val rooms = liveRepository.loadAreaRooms(parentAreaId = area.id)
+        val rooms = retryOnce { liveRepository.loadAreaRooms(parentAreaId = area.id) }
         if (rooms.isEmpty()) LiveRowState.Empty else LiveRowState.Ready(rooms)
       } catch (error: CancellationException) {
         throw error
@@ -102,15 +103,31 @@ internal class LiveHomeViewModel(
     return info
   }
 
+  /** 直播接口偶发 -352/超时：列表块只重试一次，避免单次抖动直接显示「直播加载失败」。 */
+  private suspend fun <T> retryOnce(block: suspend () -> T): T {
+    var last: Exception? = null
+    repeat(2) { attempt ->
+      try {
+        return block()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        last = error
+        if (attempt == 0) delay(800L)
+      }
+    }
+    throw last ?: IllegalStateException("live load failed")
+  }
+
   private fun loadFollowing() {
     jobs[FollowingJob]?.cancel()
     _viewState.value = _viewState.value.copy(following = LiveRowState.Loading)
     jobs[FollowingJob] = viewModelScope.launch {
       val next = try {
-        if (!liveRepository.fetchNavLogin()) {
+        if (!retryOnce { liveRepository.fetchNavLogin() }) {
           LiveRowState.NeedLogin
         } else {
-          val rooms = liveRepository.loadFollowingLive()
+          val rooms = retryOnce { liveRepository.loadFollowingLive() }
           if (rooms.isEmpty()) LiveRowState.Empty else LiveRowState.Ready(rooms)
         }
       } catch (error: CancellationException) {
@@ -127,7 +144,7 @@ internal class LiveHomeViewModel(
     _viewState.value = _viewState.value.copy(recommend = LiveRowState.Loading)
     jobs[RecommendJob] = viewModelScope.launch {
       val next = try {
-        val rooms = liveRepository.loadRecommendLive()
+        val rooms = retryOnce { liveRepository.loadRecommendLive() }
         if (rooms.isEmpty()) LiveRowState.Empty else LiveRowState.Ready(rooms)
       } catch (error: CancellationException) {
         throw error
@@ -143,7 +160,7 @@ internal class LiveHomeViewModel(
     _viewState.value = _viewState.value.copy(areas = LiveAreasState.Loading)
     jobs[AreasJob] = viewModelScope.launch {
       val next = try {
-        val areas = liveRepository.loadLiveAreas()
+        val areas = retryOnce { liveRepository.loadLiveAreas() }
         if (areas.isEmpty()) LiveAreasState.Empty else LiveAreasState.Ready(areas)
       } catch (error: CancellationException) {
         throw error

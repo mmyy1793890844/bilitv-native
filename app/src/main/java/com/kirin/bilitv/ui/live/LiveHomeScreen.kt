@@ -249,14 +249,13 @@ internal fun LiveHomeScreen(
     return true
   }
 
-  // vc144：顶部栏按「下」进直播页时，那一下本身已经被顶部栏消费掉了（只负责把焦点送进来）。
-  // 用这个 tick 让页面自己再往下切一块，做到「第一次按下键就滚到推荐主播」。
+  // FIX-REGRESSION-20261119：顶部栏按「下」只负责把焦点送进直播页；
+  // 不能再补一次 moveBlock(1)，否则会从「关注主播」直接跳到「推荐主播」，
+  // 主人看到的「一次跳两个」就是这条迟到的 tick 造成的。
   LaunchedEffect(enterDownTick) {
     if (enterDownTick > 0) {
-      // vc148 问题A：只有仍停在第一块时才补这一下「进页下移」。
-      // 若用户从顶部栏下来后已经自己按了上/下键，这个迟到的 tick 会把刚移好的块再推回去，
-      // 表现就是「第一次上键被吃掉」。
-      if (selectedBlock == BlockFollowing) moveBlock(1)
+      // 保持在 BlockFollowing 的第一张卡；关注块为空时也不主动跳推荐，
+      // 由用户再按下键决定，避免误判加载态。
       onEnterDownHandled()
     }
   }

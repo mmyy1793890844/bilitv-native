@@ -48,6 +48,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kirin.bilitv.BiliTvApplication
@@ -64,6 +65,7 @@ import com.kirin.bilitv.core.live.LiveQuality
 import com.kirin.bilitv.core.live.LiveRepository
 import com.kirin.bilitv.core.live.LiveRoomInfo
 import com.kirin.bilitv.core.live.LiveStreamInfo
+import com.kirin.bilitv.core.live.IllegalLiveStateException
 import com.kirin.bilitv.core.player.BiliMediaDataSourceFactory
 import com.kirin.bilitv.core.player.createTvPlaybackLoadControl
 import com.kirin.bilitv.ui.theme.BiliColors
@@ -206,52 +208,77 @@ fun LivePlayerScreen(
   LaunchedEffect(roomId, currentQn) {
     errorText = ""
     qualityError = ""
-    try {
-      info = repository.getRoomInfo(roomId)
-      val stream: LiveStreamInfo = repository.getStream(roomId, currentQn)
-      streamUrl = stream.m3u8Url
-      servedQn = stream.servedQn
-      if (stream.qualities.isNotEmpty()) {
-        qualities = stream.qualities
-      }
-      if (panelIndex == 0) {
-        panelIndex = qualities.indexOfFirst { quality -> quality.qn == stream.servedQn }.coerceAtLeast(0)
-      }
-      val headers = repository.playbackHeaders()
-      val dataSourceFactory = DefaultDataSource.Factory(
-        context,
-        BiliMediaDataSourceFactory(
-          client = appContainer.playbackHttpClient,
-          headers = headers,
-        ).create(),
-      )
-      val mediaItem = MediaItem.Builder()
-        .setUri(stream.m3u8Url)
-        .setLiveConfiguration(
-          MediaItem.LiveConfiguration.Builder()
-            .setTargetOffsetMs(LiveDefaults.LiveTargetOffsetMs)
-            .build(),
+    var lastError: Exception? = null
+    // FIX-REGRESSION-20261119：直播取流偶发 CDN/风控抖动，单次失败就置「直播加载失败」
+    // 会让本来能看的房间被误判。这里最多重试一次（1 秒），失败仍按原逻辑提示。
+    for (attempt in 0..1) {
+      try {
+        info = repository.getRoomInfo(roomId)
+        val stream: LiveStreamInfo = repository.getStream(roomId, currentQn)
+        streamUrl = stream.m3u8Url
+        servedQn = stream.servedQn
+        if (stream.qualities.isNotEmpty()) {
+          qualities = stream.qualities
+        }
+        if (panelIndex == 0) {
+          panelIndex = qualities.indexOfFirst { quality -> quality.qn == stream.servedQn }.coerceAtLeast(0)
+        }
+        val headers = repository.playbackHeaders()
+        val dataSourceFactory = DefaultDataSource.Factory(
+          context,
+          BiliMediaDataSourceFactory(
+            client = appContainer.playbackHttpClient,
+            headers = headers,
+          ).create(),
         )
-        .build()
-      val mediaSource = HlsMediaSource.Factory(dataSourceFactory)
-        .setAllowChunklessPreparation(true)
-        .createMediaSource(mediaItem)
-      prepareStartedAtMs.longValue = android.os.SystemClock.elapsedRealtime()
-      android.util.Log.i(
-        LiveRepository.LogTag,
-        "prepare room=$roomId qn_req=$currentQn qn_served=${stream.servedQn} " +
-          "offset_ms=${LiveDefaults.LiveTargetOffsetMs} " +
-          "qualities=${stream.qualities.joinToString { quality -> "${quality.qn}:${quality.desc}" }}",
-      )
-      player.setMediaSource(mediaSource)
-      player.prepare()
-      player.playWhenReady = true
-      playerPaused = false
-      qualityError = ""
-    } catch (error: Exception) {
-      errorText = error.message.orEmpty()
+        val mediaItem = if (stream.format == "flv") {
+          MediaItem.Builder()
+            .setUri(stream.m3u8Url)
+            .build()
+        } else {
+          MediaItem.Builder()
+            .setUri(stream.m3u8Url)
+            .setLiveConfiguration(
+              MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(LiveDefaults.LiveTargetOffsetMs)
+                .build(),
+            )
+            .build()
+        }
+        val mediaSource = if (stream.format == "flv") {
+          // FIX-REGRESSION-20261119：FLV-only 房间走 Progressive，不再误报「直播加载失败」。
+          ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+        } else {
+          HlsMediaSource.Factory(dataSourceFactory)
+            .setAllowChunklessPreparation(true)
+            .createMediaSource(mediaItem)
+        }
+        prepareStartedAtMs.longValue = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i(
+          LiveRepository.LogTag,
+          "prepare room=$roomId qn_req=$currentQn qn_served=${stream.servedQn} " +
+            "offset_ms=${LiveDefaults.LiveTargetOffsetMs} " +
+            "qualities=${stream.qualities.joinToString { quality -> "${quality.qn}:${quality.desc}" }}",
+        )
+        player.setMediaSource(mediaSource)
+        player.prepare()
+        player.playWhenReady = true
+        playerPaused = false
+        qualityError = ""
+        lastError = null
+        break
+      } catch (error: Exception) {
+        lastError = error
+        runCatching { player.stop() }
+        // 取流结构问题（如本房间没有 HLS）重试无意义；仓库已按 250→150→80 回退过。
+        if (error is IllegalLiveStateException) break
+        if (attempt == 0) delay(1_000L)
+      }
+    }
+    if (lastError != null) {
+      errorText = lastError.message.orEmpty()
       qualityError = qualityFailedText
-      android.util.Log.e(LiveRepository.LogTag, "load_failed msg=${error.message}")
+      android.util.Log.e(LiveRepository.LogTag, "load_failed msg=${lastError.message}")
     }
   }
 

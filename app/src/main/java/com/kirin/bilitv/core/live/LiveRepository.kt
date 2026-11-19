@@ -71,35 +71,67 @@ class LiveRepository(
   suspend fun getStream(roomId: Long, requestedQn: Int): LiveStreamInfo {
     val sessData = sessionStore.sessData.first()
     val biliJct = sessionStore.biliJct.first()
-    val root = apiClient.getJson(
-      url = BiliApiEndpoints.LiveRoomPlayInfo,
-      params = mapOf(
-        "room_id" to roomId.toString(),
-        "protocol" to "0,1",
-        "format" to "0,1,2",
-        "codec" to "0,1",
-        "qn" to requestedQn.toString(),
-        "platform" to "web",
-        "ptype" to "8",
-      ),
-      sessData = sessData,
-      biliJct = biliJct,
-    ).rootObject()
-    val code = root.int("code")
-    Log.i(LogTag, "playinfo room=$roomId qn_req=$requestedQn code=$code cookie=${sessData != null}")
-    val data = root.obj("data")
-    val liveStatus = data?.int("live_status") ?: 0
-    val playurl = data?.obj("playurl_info")?.obj("playurl")
-    val stream = playurl?.get("stream") as? JsonArray
-      ?: throw IllegalLiveStateException("playurl_info missing (code=$code live_status=$liveStatus)")
+    // FIX-REGRESSION-20261119：部分房间在 250（原画）只给 FLV、不给 HLS，
+    // 直接报「no http_hls/ts/avc track」会被误判成直播挂了。按原画→高清→流畅
+    // 依次回退，只取 HLS，避免把直播链路改成 FLV。
+    val qnCandidates =
+      buildList {
+        add(requestedQn)
+        if (requestedQn == 250) {
+          add(150)
+          add(80)
+        }
+      }.distinct()
+    var chosen: StreamPick? = null
+    var chosenDesc: JsonArray? = null
+    var flvPick: StreamPick? = null
+    var flvDesc: JsonArray? = null
+    var lastCode = 0
+    var lastLiveStatus = 0
+    for (qn in qnCandidates) {
+      val root = apiClient.getJson(
+        url = BiliApiEndpoints.LiveRoomPlayInfo,
+        params = mapOf(
+          "room_id" to roomId.toString(),
+          "protocol" to "0,1",
+          "format" to "0,1,2",
+          "codec" to "0,1",
+          "qn" to qn.toString(),
+          "platform" to "web",
+          "ptype" to "8",
+        ),
+        sessData = sessData,
+        biliJct = biliJct,
+      ).rootObject()
+      lastCode = root.int("code")
+      Log.i(LogTag, "playinfo room=$roomId qn_req=$qn code=$lastCode cookie=${sessData != null}")
+      val data = root.obj("data")
+      lastLiveStatus = data?.int("live_status") ?: 0
+      val playurl = data?.obj("playurl_info")?.obj("playurl")
+      val stream = playurl?.get("stream") as? JsonArray ?: continue
+      val candidate = pickHlsAvcTs(stream, roomId = roomId, requestedQn = qn)
+      if (candidate != null) {
+        chosen = candidate
+        chosenDesc = playurl["g_qn_desc"] as? JsonArray
+        break
+      }
+      // 部分房间只给 FLV（http_stream）；HLS 全部档位都缺时保留 FLV 兜底。
+      if (flvPick == null) {
+        pickFlvAvc(stream, roomId = roomId, requestedQn = qn)?.let { pick ->
+          flvPick = pick
+          flvDesc = playurl["g_qn_desc"] as? JsonArray
+        }
+      }
+    }
+    val candidate =
+      chosen
+        ?: flvPick
+        ?: throw IllegalLiveStateException(
+          "no http_hls/ts/avc or http_stream/flv/avc track " +
+            "(live_status=$lastLiveStatus, code=$lastCode, tried=$qnCandidates)",
+        )
 
-    val candidate = pickHlsAvcTs(stream, roomId = roomId, requestedQn = requestedQn)
-      ?: throw IllegalLiveStateException("no http_hls/ts/avc track (live_status=$liveStatus)")
-
-    val qualities = parseQualities(
-      qnDesc = playurl["g_qn_desc"] as? JsonArray,
-      acceptQn = candidate.acceptQn,
-    )
+    val qualities = parseQualities(qnDesc = chosenDesc ?: flvDesc, acceptQn = candidate.acceptQn)
 
     Log.i(
       LogTag,
@@ -137,6 +169,7 @@ class LiveRepository(
 
   private fun pickHlsAvcTs(stream: JsonArray, roomId: Long, requestedQn: Int): StreamPick? {
     var best: StreamPick? = null
+    var bestScore = Int.MAX_VALUE
     stream.forEach { element ->
       val track = element as? JsonObject ?: return@forEach
       val protocol = track.string("protocol_name")
@@ -144,11 +177,71 @@ class LiveRepository(
       formats.forEach { formatElement ->
         val format = formatElement as? JsonObject ?: return@forEach
         val formatName = format.string("format_name")
+        // FIX-REGRESSION-20261119：部分房间只提供 HLS-fmp4，不再只认 ts。
+        if (protocol != "http_hls" || formatName !in setOf("ts", "fmp4")) return@forEach
         val codecs = format["codec"] as? JsonArray ?: return@forEach
         codecs.forEach { codecElement ->
           val codec = codecElement as? JsonObject ?: return@forEach
           val codecName = codec.string("codec_name")
-          if (protocol != "http_hls" || formatName != "ts" || codecName != "avc") return@forEach
+          // 优先 AVC（电视硬解最稳），HEVC 作为兜底；AV1 不主动选择。
+          val codecRank = when (codecName) { "avc" -> 0; "hevc" -> 1; else -> return@forEach }
+          val servedQn = codec["current_qn"]?.jsonPrimitive?.intOrNull ?: 0
+          val host = (codec["url_info"] as? JsonArray)
+            ?.firstOrNull()
+            ?.let { (it as? JsonObject)?.string("host") }
+            .orEmpty()
+          val extra = (codec["url_info"] as? JsonArray)
+            ?.firstOrNull()
+            ?.let { (it as? JsonObject)?.string("extra") }
+            .orEmpty()
+          val baseUrl = codec.string("base_url")
+          if (host.isBlank() || baseUrl.isBlank()) return@forEach
+          val acceptQn = (codec["accept_qn"] as? JsonArray)
+            ?.mapNotNull { qn -> qn.jsonPrimitive.intOrNull }
+            .orEmpty()
+          val score = codecRank * 10_000 + kotlin.math.abs(servedQn - requestedQn)
+          if (score < bestScore) {
+            bestScore = score
+            best = StreamPick(
+              stream = LiveStreamInfo(
+                roomId = roomId,
+                requestedQn = requestedQn,
+                servedQn = servedQn,
+                protocol = protocol,
+                format = formatName,
+                codec = codecName,
+                m3u8Url = host + baseUrl + extra,
+                host = host,
+              ),
+              acceptQn = acceptQn,
+            )
+          }
+        }
+      }
+    }
+    return best
+  }
+
+  private data class StreamPick(
+    val stream: LiveStreamInfo,
+    val acceptQn: List<Int>,
+  )
+
+  /** FIX-REGRESSION-20261119：HLS 缺失时的 FLV 兜底。 */
+  private fun pickFlvAvc(stream: JsonArray, roomId: Long, requestedQn: Int): StreamPick? {
+    var best: StreamPick? = null
+    stream.forEach { element ->
+      val track = element as? JsonObject ?: return@forEach
+      val protocol = track.string("protocol_name")
+      if (protocol != "http_stream") return@forEach
+      val formats = track["format"] as? JsonArray ?: return@forEach
+      formats.forEach { formatElement ->
+        val format = formatElement as? JsonObject ?: return@forEach
+        if (format.string("format_name") != "flv") return@forEach
+        val codecs = format["codec"] as? JsonArray ?: return@forEach
+        codecs.forEach { codecElement ->
+          val codec = codecElement as? JsonObject ?: return@forEach
+          if (codec.string("codec_name") != "avc") return@forEach
           val servedQn = codec["current_qn"]?.jsonPrimitive?.intOrNull ?: 0
           val host = (codec["url_info"] as? JsonArray)
             ?.firstOrNull()
@@ -168,9 +261,9 @@ class LiveRepository(
               roomId = roomId,
               requestedQn = requestedQn,
               servedQn = servedQn,
-              protocol = protocol,
-              format = formatName,
-              codec = codecName,
+              protocol = "http_stream",
+              format = "flv",
+              codec = "avc",
               m3u8Url = host + baseUrl + extra,
               host = host,
             ),
@@ -181,11 +274,6 @@ class LiveRepository(
     }
     return best
   }
-
-  private data class StreamPick(
-    val stream: LiveStreamInfo,
-    val acceptQn: List<Int>,
-  )
 
   // ---- vc143：分区格子 / 分区在线主播 / 直播弹幕 token ----
 

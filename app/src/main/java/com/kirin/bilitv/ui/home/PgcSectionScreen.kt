@@ -178,15 +178,16 @@ internal fun PgcSectionScreen(
     if (target > rows.lastIndex) return true
     val targetRow = rows[target]
     val count = cardCount(rowStates[targetRow])
-    // vc151 问题B（主人原话：按屏幕上的列位置往下走，不是按绝对序号）：
-    // 所有行都是每页 CardsPerRow 张，所以「第几列」= 序号 % 页宽。跨行沿用同一个序号，
-    // 再把目标行整页滚到该序号所在页的页首 —— 高亮卡就一定落在与源行相同的屏幕列。
-    // 目标行条数不足时夹到该行最后一列（主人要的「行不足夹到最后一列」）。
-    val index = if (count > 0) selectedIndex.coerceIn(0, count - 1) else selectedIndex
+    // FIX-REGRESSION-20261119 主人精确用例：同一栏目内从「电影」行下移到「电视剧」行，
+    // 目标行必须回到第 1 页第 1 项（《非自然死亡》），不能沿用源行的绝对序号
+    // （否则会落到目标行第 2 页第 1 项《三国演义》）。
+    // 跨栏目（动漫↔影视）仍由 RecommendScreen 的 PgcViewportState 保留各自页码/页内位置，
+    // 这里只改「同栏目换行」的落点。
+    val index = 0
     viewModel.updateSelection(section, target, index)
     scrollToRow(target)
     if (count > 0) {
-      // 纵向移动用瞬时对齐：动画过程中高亮会先落在错误列上，主人看到的就是「翻一页/跳第 3 列」。
+      // 纵向移动用瞬时对齐：动画过程中高亮会先落在错误列上。
       revealCard(targetRow, index, animate = false)
     }
     return true
