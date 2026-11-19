@@ -33,14 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -137,28 +133,12 @@ fun VideoCard(
     } else {
       BiliFocus.CardScale
     },
-    focusedBorderColor = if (liquidGlassActive) {
-      BiliColors.Transparent
-    } else if (cinematicEffectsEnabled) {
-      BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassBorderAlpha)
-    } else {
-      null
-    },
     restingBorderColor = if (liquidGlassActive) {
       BiliColors.Transparent
     } else if (cinematicEffectsEnabled) {
       homeColors.textPrimary.copy(alpha = BiliFocus.CinematicCardRestingBorderAlpha)
     } else {
       null
-    },
-    focusedBorderWidth = if (cinematicEffectsEnabled) {
-      if (liquidGlassActive) {
-        BiliFocus.LiquidGlassCardBorderWidth
-      } else {
-        BiliFocus.RestingBorderWidth
-      }
-    } else {
-      BiliFocus.BorderWidth
     },
     restingBorderWidth = if (liquidGlassActive) {
       BiliFocus.LiquidGlassCardBorderWidth
@@ -185,15 +165,6 @@ fun VideoCard(
     onClick = onClick,
     onFocused = onFocused,
     onFocusChanged = { focused = it },
-    focusedForeground = when {
-      cinematicEffectsEnabled && liquidGlassActive -> {
-        { drawLiquidGlassCardFocusedOutline() }
-      }
-      cinematicEffectsEnabled -> {
-        { drawCinematicCardGlassBorder() }
-      }
-      else -> null
-    },
   ) {
     Box {
       Column {
@@ -250,81 +221,6 @@ fun VideoCard(
       }
     }
   }
-}
-
-private fun DrawScope.drawCinematicCardGlassBorder() {
-  val radius = BiliRadius.Card.toPx()
-  val outerWidth = BiliFocus.CinematicCardGlassOuterWidth.toPx()
-  val outerInset = outerWidth / 2f
-  drawRoundRect(
-    brush = Brush.linearGradient(
-      colors = listOf(
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassOuterSheenAlpha),
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassOuterAlpha),
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassOuterSheenAlpha),
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassOuterAlpha),
-      ),
-      start = Offset.Zero,
-      end = Offset(size.width, size.height),
-    ),
-    topLeft = Offset(outerInset, outerInset),
-    size = Size(
-      width = (size.width - outerWidth).coerceAtLeast(0f),
-      height = (size.height - outerWidth).coerceAtLeast(0f),
-    ),
-    cornerRadius = CornerRadius(radius, radius),
-    style = Stroke(width = outerWidth),
-  )
-
-  val innerWidth = BiliFocus.CinematicCardGlassInnerWidth.toPx()
-  val innerInset = BiliFocus.CinematicCardGlassInnerInset.toPx() + innerWidth / 2f
-  val innerRadius = (radius - innerInset).coerceAtLeast(0f)
-  drawRoundRect(
-    brush = Brush.linearGradient(
-      colors = listOf(
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassInnerSheenAlpha),
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassInnerAlpha),
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassInnerSheenAlpha),
-        BiliColors.TextPrimary.copy(alpha = BiliFocus.CinematicCardGlassInnerAlpha),
-      ),
-      start = Offset.Zero,
-      end = Offset(size.width, size.height),
-    ),
-    topLeft = Offset(innerInset, innerInset),
-    size = Size(
-      width = (size.width - innerInset * 2f).coerceAtLeast(0f),
-      height = (size.height - innerInset * 2f).coerceAtLeast(0f),
-    ),
-    cornerRadius = CornerRadius(innerRadius, innerRadius),
-    style = Stroke(width = innerWidth),
-  )
-}
-
-private fun DrawScope.drawLiquidGlassCardFocusedOutline() {
-  val outlineOutset = BiliFocus.LiquidGlassCardFocusPadding.toPx()
-  val bandWidth = outlineOutset
-  val bandInset = bandWidth / 2f
-  val radius = BiliRadius.Card.toPx() + bandInset
-  val borderBrush = Brush.linearGradient(
-    colors = listOf(
-      BiliColors.TextPrimary.copy(alpha = BiliFocus.LiquidGlassCardFocusedOuterAlpha),
-      BiliColors.TextPrimary.copy(alpha = BiliFocus.LiquidGlassCardFocusedOuterDimAlpha),
-      BiliColors.TextPrimary.copy(alpha = BiliFocus.LiquidGlassCardFocusedOuterAlpha),
-      BiliColors.TextPrimary.copy(alpha = BiliFocus.LiquidGlassCardFocusedOuterDimAlpha),
-    ),
-    start = Offset(-outlineOutset, -outlineOutset),
-    end = Offset(size.width + outlineOutset, size.height + outlineOutset),
-  )
-  drawRoundRect(
-    brush = borderBrush,
-    topLeft = Offset(-bandInset, -bandInset),
-    size = Size(
-      width = size.width + bandWidth,
-      height = size.height + bandWidth,
-    ),
-    cornerRadius = CornerRadius(radius, radius),
-    style = Stroke(width = bandWidth),
-  )
 }
 
 @Composable

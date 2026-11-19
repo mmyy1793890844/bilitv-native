@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,11 +16,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -55,7 +52,6 @@ fun BiliFocusableSurface(
   focusedLift: Dp = BiliFocus.RestingLift,
   focusedBackgroundColor: Color? = null,
   restingBackgroundColor: Color? = null,
-  focusedForeground: (DrawScope.() -> Unit)? = null,
   onClick: () -> Unit = {},
   onFocused: () -> Unit = {},
   onFocusChanged: (Boolean) -> Unit = {},
@@ -111,18 +107,10 @@ fun BiliFocusableSurface(
         borderColor = borderColor,
         borderWidth = borderWidth,
       )
-      .then(
-        if (visuallyFocused && focusedForeground != null) {
-          Modifier.drawWithContent {
-            drawContent()
-            focusedForeground()
-          }
-        } else {
-          Modifier
-        },
-      )
       .onFocusChanged { focusState ->
-        val nextFocused = focusState.isFocused || focusState.hasFocus
+        // Only the single clickable focus target owns the outline. hasFocus also includes
+        // descendants and kept the old card outline alive after focus moved to a top tab.
+        val nextFocused = focusState.isFocused
         if (focused != nextFocused) {
           focused = nextFocused
           onFocusChanged(nextFocused)
@@ -139,7 +127,6 @@ fun BiliFocusableSurface(
           false
         }
       }
-      .focusable(interactionSource = interactionSource)
       .clickable(
         interactionSource = interactionSource,
         indication = null,

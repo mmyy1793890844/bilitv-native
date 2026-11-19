@@ -30,6 +30,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -89,6 +91,10 @@ private val LiteGridCardInnerPadding = 3.dp
 private val LiteInfoBlockHeight = 46.dp
 private const val LiteCoverWidthPx = 320
 private const val LiteCoverHeightPx = 180
+
+internal fun shouldDrawLiteSelection(gridFocused: Boolean, itemIndex: Int, selectedIndex: Int): Boolean {
+  return gridFocused && itemIndex == selectedIndex
+}
 
 /**
  * 首页网格极简入口：电视（遥控器）走极简实现，触摸设备仍走既有实现，互不牵连。
@@ -188,6 +194,9 @@ private fun TvVideoGridLite(
   var selectedIndex by remember(videos.size) {
     mutableIntStateOf(if (videos.isEmpty()) -1 else restoredFocusIndex.coerceIn(0, videos.lastIndex))
   }
+  // selectedIndex is also kept for restoration while the header owns focus. It must not draw a
+  // second focus frame until this grid's single focusable container is actually focused.
+  var gridFocused by remember { mutableStateOf(false) }
   var lastLoadMoreSize by remember { mutableIntStateOf(0) }
   val performancePolicy = LocalBiliPerformancePolicy.current
 
@@ -323,6 +332,7 @@ private fun TvVideoGridLite(
   BoxWithConstraints(
     modifier = modifier
       .fillMaxSize()
+      .onFocusChanged { gridFocused = it.isFocused }
       .focusRequester(firstItemFocusRequester)
       .focusable()
       .onPreviewKeyEvent { event ->
@@ -386,10 +396,10 @@ private fun TvVideoGridLite(
           repeat(columns) { column ->
             val index = row * columns + column
             if (index < videos.size) {
-              // 每张卡只观察「自己是否被选中」。直接读父级 selectedIndex 会让
-              // 每次上下移动都令整屏可见卡片一起重组（实测单帧 100ms+）。
+              // 每张卡只观察「自己是否被选中」，并用容器真实焦点封口：
+              // 顶部 tab 持有焦点时 selectedIndex 仍保留用于恢复，但不得再画第二套焦点框。
               val selectedState = remember(index) {
-                derivedStateOf { index == selectedIndex }
+                derivedStateOf { shouldDrawLiteSelection(gridFocused, index, selectedIndex) }
               }
               LiteVideoCard(
                 video = videos[index],
