@@ -137,17 +137,25 @@ fun LivePlayerScreen(
 
   val focusRequester = remember { FocusRequester() }
   val qualityFailedText = stringResource(R.string.live_player_quality_failed)
+  val danmakuUiGeneration = remember { AtomicInteger(0) }
   val danmakuClient = remember {
     LiveDanmakuClient(
       scope = danmakuScope,
       onDanmaku = { message ->
-        danmakuMessages.add(message)
-        while (danmakuMessages.size > DanmakuMaxLines) {
-          danmakuMessages.removeAt(0)
+        val ticket = danmakuUiGeneration.get()
+        danmakuScope.launch(Dispatchers.Main.immediate) {
+          if (ticket != danmakuUiGeneration.get()) return@launch
+          danmakuMessages.add(message)
+          while (danmakuMessages.size > DanmakuMaxLines) {
+            danmakuMessages.removeAt(0)
+          }
         }
       },
       onStateChanged = { state ->
-        danmakuState = state
+        val ticket = danmakuUiGeneration.get()
+        danmakuScope.launch(Dispatchers.Main.immediate) {
+          if (ticket == danmakuUiGeneration.get()) danmakuState = state
+        }
       },
     )
   }
@@ -283,6 +291,7 @@ fun LivePlayerScreen(
 
   DisposableEffect(danmakuClient) {
     onDispose {
+      danmakuUiGeneration.incrementAndGet()
       danmakuClient.disconnect()
       danmakuScope.cancel()
     }
@@ -394,9 +403,10 @@ fun LivePlayerScreen(
 
   // 弹幕：开启时取 token 连长连接；关闭（或换房间）时断开并清屏。
   LaunchedEffect(roomId, danmakuEnabled) {
+    danmakuUiGeneration.incrementAndGet()
+    danmakuClient.disconnect()
+    danmakuMessages.clear()
     if (!danmakuEnabled) {
-      danmakuClient.disconnect()
-      danmakuMessages.clear()
       return@LaunchedEffect
     }
     val danmuInfo =
@@ -412,6 +422,7 @@ fun LivePlayerScreen(
       }.getOrNull()
     if (danmuInfo == null || danmuInfo.primaryHost.isBlank() || danmuInfo.token.isBlank()) {
       android.util.Log.e(LiveRepository.LogTag, "danmaku_info_unavailable room=$roomId")
+      android.util.Log.i(LiveRepository.LogTag, "danmaku_state state=Unavailable reason=danmu_info_unavailable")
       // token / host 拿不到时仍允许用户关开一次弹幕触发重试，而不是永久置灰。
       danmakuState = LiveDanmakuState.Unavailable
       return@LaunchedEffect

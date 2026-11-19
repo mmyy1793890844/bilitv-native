@@ -340,7 +340,7 @@
   <string name="live_player_danmaku">弹幕</string>
   <string name="live_player_danmaku_on">开</string>
   <string name="live_player_danmaku_off">关</string>
-  <string name="live_player_danmaku_unavailable">不可用</string>
+  <string name="live_player_danmaku_unavailable">弹幕不可用</string>
   <string name="live_player_quality_failed">切换画质失败</string>
   <!-- vc146 动漫/影视 PGC 模块 -->
   <string name="pgc_row_anime">番剧</string>

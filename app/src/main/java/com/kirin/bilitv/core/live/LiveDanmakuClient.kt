@@ -33,6 +33,39 @@ enum class LiveDanmakuState {
   Unavailable,
 }
 
+internal data class LiveDanmakuTarget(
+  val host: String,
+  val hostIndex: Int,
+  val usePlain: Boolean,
+)
+
+/** Deterministic WSS -> WS -> next-host fallback. A null next target is the terminal state. */
+internal class LiveDanmakuRetryPolicy(hosts: List<String>) {
+  private val hosts = hosts.filter { it.isNotBlank() }.distinct()
+
+  fun initialTarget(): LiveDanmakuTarget? = if (hosts.isEmpty()) null else target(hostIndex = 0, usePlain = false)
+
+  fun nextAfterFailure(failed: LiveDanmakuTarget): LiveDanmakuTarget? {
+    if (!failed.usePlain) return target(failed.hostIndex, usePlain = true)
+    val nextHostIndex = failed.hostIndex + 1
+    return if (nextHostIndex <= hosts.lastIndex) target(nextHostIndex, usePlain = false) else null
+  }
+
+  private fun target(hostIndex: Int, usePlain: Boolean) =
+    LiveDanmakuTarget(host = hosts[hostIndex], hostIndex = hostIndex, usePlain = usePlain)
+}
+
+/** Monotonic identity shared by sockets and delayed retries; advancing it invalidates every older callback. */
+internal class LiveDanmakuGeneration {
+  private val value = java.util.concurrent.atomic.AtomicLong(0L)
+
+  fun next(): Long = value.incrementAndGet()
+
+  fun token(): Long = value.get()
+
+  fun isCurrent(ticket: Long): Boolean = value.get() == ticket
+}
+
 /**
  * B 站直播弹幕长连接（v1 协议）。
  *
@@ -41,11 +74,9 @@ enum class LiveDanmakuState {
  * （实测 auth 回应是 proto=1，人气值是 proto=1，弹幕通知多数是 proto=2，也有 proto=0 的明文），
  * 所以这里四种都要解，否则会「连上了但一条弹幕都不显示」。
  *
- * vc144 修的两个坑：
- * 1. 重连计数器曾经在 onOpen 里清零 —— 服务端一开就关，等于永远「第 0 次失败」，
- *    于是每 3 秒重连一次无限循环（日志里 10 轮以上 danmaku_open/danmaku_failed）。
- *    现在只在「收到鉴权成功回应」时清零，失败按 3s/6s/12s 退避，最多 3 次后放弃。
- * 2. 请求没带 Origin / Referer / User-Agent，部分节点会握手完立刻断；现在补齐。
+ * M05：每个节点明确按 WSS → WS → 下一节点回退，全部失败后进入最终 Unavailable。
+ * 鉴权成功不重置失败预算，反复 EOF 不会形成无限重连；每次 socket 和延迟退避均绑定
+ * generation，旧回调不能取消新心跳或改写新状态。
  */
 class LiveDanmakuClient(
   private val scope: CoroutineScope,
@@ -71,12 +102,12 @@ class LiveDanmakuClient(
 
   private var socket: WebSocket? = null
   private var heartbeatJob: Job? = null
-  private var closedByCaller = false
+  private var retryJob: Job? = null
+  private val stateLock = Any()
+  @Volatile private var closedByCaller = false
+  private val generation = LiveDanmakuGeneration()
+  private var retryPolicy = LiveDanmakuRetryPolicy(emptyList())
   private var attempts = 0
-  private var lastOpenAtMs = 0L
-  private var hosts: List<String> = emptyList()
-  private var hostIndex = 0
-  private var currentHost = ""
 
   fun connect(
     hosts: List<String>,
@@ -85,46 +116,53 @@ class LiveDanmakuClient(
     token: String,
     roomId: Long,
     uid: Long = 0L,
-  ) {
+  ): Unit = synchronized(stateLock) {
+    disconnect()
     closedByCaller = false
     attempts = 0
-    hostIndex = 0
-    this.hosts = hosts.filter { it.isNotBlank() }.distinct()
-    if (this.hosts.isEmpty()) {
-      giveUp(reason = "blank_host")
+    retryPolicy = LiveDanmakuRetryPolicy(hosts)
+    val initial = retryPolicy.initialTarget()
+    if (initial == null) {
+      giveUp(generation.token(), reason = "blank_host")
       return
     }
-    onStateChanged(LiveDanmakuState.Connecting)
-    open(
-      host = this.hosts[0],
-      port = port,
-      plainPort = plainPort,
-      token = token,
-      roomId = roomId,
-      uid = uid,
-      usePlain = false,
-    )
+    emitState(generation.token(), LiveDanmakuState.Connecting)
+    open(initial, port, plainPort, token, roomId, uid)
   }
 
-  fun disconnect() {
+  fun disconnect(): Unit = synchronized(stateLock) {
     closedByCaller = true
+    generation.next() // Invalidate socket callbacks and delayed retries before closing the old socket.
+    retryJob?.cancel()
+    retryJob = null
     heartbeatJob?.cancel()
     heartbeatJob = null
     socket?.close(NormalCloseCode, "leave")
     socket = null
   }
 
-  private fun open(host: String, port: Int, plainPort: Int, token: String, roomId: Long, uid: Long, usePlain: Boolean) {
-    if (host.isBlank()) {
-      giveUp(reason = "blank_host")
-      return
+  private fun isCurrent(ticket: Long) = !closedByCaller && generation.isCurrent(ticket)
+
+  private fun emitState(ticket: Long, state: LiveDanmakuState) {
+    if (!isCurrent(ticket)) return
+    Log.i(LogTag, "danmaku_state state=$state generation=$ticket")
+    onStateChanged(state)
+  }
+
+  private fun open(target: LiveDanmakuTarget, port: Int, plainPort: Int, token: String, roomId: Long, uid: Long): Unit = synchronized(stateLock) {
+    if (closedByCaller) return
+    val ticket = generation.next() // Every socket, not only every room, gets its own generation.
+    var openedAtMs = 0L
+    val url = if (target.usePlain) {
+      "ws://${target.host}:$plainPort/sub"
+    } else if (port == DefaultWssPort) {
+      "wss://${target.host}/sub"
+    } else {
+      "wss://${target.host}:$port/sub"
     }
-    currentHost = host
-    val url = if (usePlain) "ws://$host:$plainPort/sub" else if (port == DefaultWssPort) "wss://$host/sub" else "wss://$host:$port/sub"
     if (DiagDanmakuLogs) {
       Log.i(DiagDanmakuLogTag, "connect url=$url room=$roomId tokenLen=${token.length} attempt=$attempts")
     }
-    lastOpenAtMs = 0L
     val request = Request.Builder()
       .url(url)
       .header("Origin", "https://live.bilibili.com")
@@ -134,114 +172,118 @@ class LiveDanmakuClient(
     socket = client.newWebSocket(
       request,
       object : WebSocketListener() {
+        private val failureHandled = java.util.concurrent.atomic.AtomicBoolean(false)
+        private var localHeartbeat: Job? = null
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
-          // 注意：这里不清零 attempts。url 能 open 不代表鉴权通过，服务端可能立刻断开。
-          lastOpenAtMs = System.currentTimeMillis()
-          if (DiagDanmakuLogs) {
-            Log.i(DiagDanmakuLogTag, "open room=$roomId http=${response.code}")
+          if (!isCurrent(ticket)) {
+            webSocket.close(NormalCloseCode, "stale")
+            return
           }
+          openedAtMs = System.currentTimeMillis()
           val authFrame = pack(op = OpAuth, body = authBody(roomId, uid, token))
-          if (DiagDanmakuLogs) {
-            Log.i(
-              DiagDanmakuLogTag,
-              "auth_frame len=${authFrame.size} head=${authFrame.take(16).joinToString(",")} " +
-                "body=${authBody(roomId, uid, token).take(220)}",
-            )
-          }
           webSocket.send(authFrame.toByteString())
           webSocket.send(pack(op = OpHeartbeat, body = "{}").toByteString())
-          heartbeatJob?.cancel()
-          heartbeatJob = scope.launch {
-            while (isActive) {
+          val newHeartbeat = scope.launch {
+            while (isActive && isCurrent(ticket)) {
               delay(HeartbeatIntervalMs)
-              webSocket.send(pack(op = OpHeartbeat, body = "{}").toByteString())
+              if (isCurrent(ticket)) webSocket.send(pack(op = OpHeartbeat, body = "{}").toByteString())
             }
           }
-          Log.i(LogTag, "danmaku_open room=$roomId")
+          localHeartbeat = newHeartbeat
+          synchronized(stateLock) {
+            if (isCurrent(ticket)) {
+              heartbeatJob?.cancel()
+              heartbeatJob = newHeartbeat
+            } else {
+              newHeartbeat.cancel()
+            }
+          }
+          Log.i(
+            LogTag,
+            "danmaku_open room=$roomId generation=$ticket hostIndex=${target.hostIndex} " +
+              "protocol=${if (target.usePlain) "ws" else "wss"}",
+          )
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-          handleFrame(bytes.toByteArray())
+          if (isCurrent(ticket)) handleFrame(bytes.toByteArray(), ticket)
         }
 
         override fun onFailure(webSocket: WebSocket, throwable: Throwable, response: Response?) {
-          heartbeatJob?.cancel()
-          heartbeatJob = null
+          if (!isCurrent(ticket) || !failureHandled.compareAndSet(false, true)) return
+          localHeartbeat?.cancel()
+          synchronized(stateLock) {
+            if (heartbeatJob === localHeartbeat) heartbeatJob = null
+          }
           if (DiagDanmakuLogs) {
             Log.e(
               DiagDanmakuLogTag,
               "failed cls=${throwable.javaClass.name} msg=${throwable.message} code=${response?.code} " +
-                "sinceOpenMs=${if (lastOpenAtMs > 0L) System.currentTimeMillis() - lastOpenAtMs else -1} " +
+                "sinceOpenMs=${if (openedAtMs > 0L) System.currentTimeMillis() - openedAtMs else -1} " +
                 "attempt=$attempts",
             )
           }
-          Log.e(LogTag, "danmaku_failed msg=${throwable.message} code=${response?.code}")
-          retryOrGiveUp(host = host, port = port, plainPort = plainPort, token = token, roomId = roomId, uid = uid, reason = throwable.javaClass.simpleName)
+          Log.e(LogTag, "danmaku_failed msg=${throwable.message} code=${response?.code} generation=$ticket")
+          retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, throwable.javaClass.simpleName)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-          heartbeatJob?.cancel()
-          heartbeatJob = null
-          if (DiagDanmakuLogs) {
-            Log.i(DiagDanmakuLogTag, "closed code=$code reason=$reason")
+          if (!isCurrent(ticket) || !failureHandled.compareAndSet(false, true)) return
+          localHeartbeat?.cancel()
+          synchronized(stateLock) {
+            if (heartbeatJob === localHeartbeat) heartbeatJob = null
           }
-          Log.i(LogTag, "danmaku_closed code=$code reason=$reason")
-          if (!closedByCaller && code != NormalCloseCode) {
-            retryOrGiveUp(host = host, port = port, plainPort = plainPort, token = token, roomId = roomId, uid = uid, reason = "close_$code")
-          }
+          Log.i(LogTag, "danmaku_closed code=$code reason=$reason generation=$ticket")
+          // A server-side close, including 1000, is terminal for this socket and must not leave UI Connected.
+          retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, "close_$code")
         }
       },
     )
   }
 
-  private fun retryOrGiveUp(host: String, port: Int, plainPort: Int, token: String, roomId: Long, uid: Long, reason: String) {
-    if (closedByCaller) {
-      return
-    }
-    if (attempts >= MaxAttempts) {
-      // B4：getDanmuInfo 会下发一组弹幕节点，旧实现只用第一台；某台节点
-      // 101 后立即断开时整场就再也没有弹幕。这里先换节点，全部试完才放弃。
-      if (hostIndex < hosts.lastIndex) {
-        hostIndex += 1
-        attempts = 0
-        val nextHost = hosts[hostIndex]
-        onStateChanged(LiveDanmakuState.Connecting)
-        scope.launch {
-          delay(RetryBackoffMs.first())
-          if (!closedByCaller) {
-            open(
-              host = nextHost,
-              port = port,
-              plainPort = plainPort,
-              token = token,
-              roomId = roomId,
-              uid = uid,
-              usePlain = false,
-            )
-          }
-        }
-        return
-      }
-      giveUp(reason = reason)
-      return
-    }
-    val delayMs = RetryBackoffMs.getOrElse(attempts) { RetryBackoffMs.last() }
+  private fun retryOrGiveUp(
+    ticket: Long,
+    failedTarget: LiveDanmakuTarget,
+    port: Int,
+    plainPort: Int,
+    token: String,
+    roomId: Long,
+    uid: Long,
+    reason: String,
+  ): Unit = synchronized(stateLock) {
+    if (!isCurrent(ticket)) return
     attempts += 1
-    scope.launch {
+    val next = retryPolicy.nextAfterFailure(failedTarget)
+    if (next == null) {
+      giveUp(ticket, reason)
+      return
+    }
+    val sameHost = next.hostIndex == failedTarget.hostIndex
+    val delayMs = if (sameHost) ProtocolRetryBackoffMs else NodeRetryBackoffMs
+    Log.i(
+      LogTag,
+      "danmaku_retry generation=$ticket hostIndex=${next.hostIndex} " +
+        "protocol=${if (next.usePlain) "ws" else "wss"} delayMs=$delayMs attempt=$attempts",
+    )
+    emitState(ticket, LiveDanmakuState.Connecting)
+    retryJob = scope.launch {
       delay(delayMs)
-      if (!closedByCaller) {
-        // vc144：TLS 通道被服务端 101 后秒断时，退避重试改用明文 ws 端口再试一次。
-        open(host = currentHost, port = port, plainPort = plainPort, token = token, roomId = roomId, uid = uid, usePlain = true)
-      }
+      if (isCurrent(ticket)) open(next, port, plainPort, token, roomId, uid)
     }
   }
 
-  private fun giveUp(reason: String) {
+  private fun giveUp(ticket: Long, reason: String): Unit = synchronized(stateLock) {
+    if (!isCurrent(ticket)) return
+    generation.next() // cancel/giveUp callbacks from this socket must no longer mutate UI state.
+    retryJob?.cancel()
+    retryJob = null
     heartbeatJob?.cancel()
     heartbeatJob = null
     socket?.cancel()
     socket = null
-    Log.e(LogTag, "danmaku_unavailable reason=$reason attempts=$attempts")
+    Log.e(LogTag, "danmaku_unavailable reason=$reason attempts=$attempts generation=$ticket")
+    Log.i(LogTag, "danmaku_state state=${LiveDanmakuState.Unavailable} generation=$ticket")
     onStateChanged(LiveDanmakuState.Unavailable)
   }
 
@@ -255,7 +297,7 @@ class LiveDanmakuClient(
   }
 
   /** 一帧里可能套多层包（zlib/brotli 解出来的仍是带头部的包），这里递归拆。 */
-  private fun handleFrame(bytes: ByteArray) {
+  private fun handleFrame(bytes: ByteArray, ticket: Long) {
     var offset = 0
     while (offset + HeaderLength <= bytes.size) {
       val total = readInt(bytes, offset)
@@ -267,9 +309,9 @@ class LiveDanmakuClient(
       offset += total
       when (protocol) {
         // 0 与 1 都是明文 JSON（实测两种都会出现）。
-        ProtoPlain, ProtoRaw -> if (operation == OpNotification) parseMessages(body)
-        ProtoZlib -> inflateZlib(body)?.let { handleFrame(it) }
-        ProtoBrotli -> inflateBrotli(body)?.let { handleFrame(it) }
+        ProtoPlain, ProtoRaw -> if (operation == OpNotification) parseMessages(body, ticket)
+        ProtoZlib -> inflateZlib(body)?.let { handleFrame(it, ticket) }
+        ProtoBrotli -> inflateBrotli(body)?.let { handleFrame(it, ticket) }
         else -> Unit
       }
       if (operation == OpAuthReply) {
@@ -279,14 +321,13 @@ class LiveDanmakuClient(
         }
         Log.i(LogTag, "danmaku_auth_reply ok=$ok body=${body.decodeToString().take(AuthReplyLogLimit)}")
         if (ok) {
-          attempts = 0
-          onStateChanged(LiveDanmakuState.Connected)
+          emitState(ticket, LiveDanmakuState.Connected)
         }
       }
     }
   }
 
-  private fun parseMessages(body: ByteArray) {
+  private fun parseMessages(body: ByteArray, ticket: Long) {
     val text = body.decodeToString()
     if (!text.contains("DANMU_MSG")) return
     val array = runCatching { json.parseToJsonElement(text) as? JsonArray }.getOrNull() ?: return
@@ -298,7 +339,7 @@ class LiveDanmakuClient(
       val content = ((info.getOrNull(1) as? JsonArray)?.getOrNull(0))
         ?.let { element -> runCatching { element.jsonPrimitive.content }.getOrNull() }
         .orEmpty()
-      if (content.isBlank()) return@forEach
+      if (content.isBlank() || !isCurrent(ticket)) return@forEach
       val userName = ((info.getOrNull(2) as? JsonArray)?.getOrNull(1))
         ?.let { element -> runCatching { element.jsonPrimitive.content }.getOrNull() }
         .orEmpty()
@@ -381,14 +422,14 @@ class LiveDanmakuClient(
     const val ProtoBrotli = 3
     const val Sequence = 1
     const val HeartbeatIntervalMs = 30_000L
-    const val MaxAttempts = 2
     const val NormalCloseCode = 1000
     const val ConnectTimeoutSeconds = 15L
     const val InflateChunkSize = 16 * 1024
     const val AuthReplyLogLimit = 160
     const val BrowserUserAgent =
       "Mozilla/5.0 (Linux; Android 14; Smart TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-    val RetryBackoffMs = longArrayOf(3_000L, 6_000L, 12_000L)
+    const val ProtocolRetryBackoffMs = 1_000L
+    const val NodeRetryBackoffMs = 1_000L
     val json = Json { ignoreUnknownKeys = true; isLenient = true }
   }
 }
