@@ -84,6 +84,11 @@ import kotlinx.coroutines.launch
 
 private const val DanmakuMaxLines = 8
 private const val LiveTitleWidthFraction = 0.62f
+// FIX-REGRESSION-20261119：直播 Source error 常是 CDN 首包抖动，ExoPlayer 内部重试后
+// 仍能出帧。红字必须等回退链全部失败并超过宽限期才显示，出帧/READY 后主动清除。
+private const val LiveLoadErrorGraceMs = 8_000L
+private const val LivePlayerErrorGraceMs = 10_000L
+private const val LiveSourceMaxRetries = 2
 
 /**
  * 直播播放页（vc143）：
@@ -107,6 +112,13 @@ fun LivePlayerScreen(
   var info by remember { mutableStateOf<LiveRoomInfo?>(null) }
   var errorText by remember { mutableStateOf("") }
   var streamUrl by remember { mutableStateOf("") }
+  var streamFormat by remember { mutableStateOf("") }
+  var alternateUrls by remember { mutableStateOf<List<String>>(emptyList()) }
+  var playbackHeaders by remember { mutableStateOf<com.kirin.bilitv.core.player.BiliPlaybackHeaders?>(null) }
+  var activeAlternateIndex by remember { mutableIntStateOf(0) }
+  var sourceRetryTick by remember { mutableIntStateOf(0) }
+  var sourceRetryCount by remember { mutableIntStateOf(0) }
+  var pendingPlayerError by remember { mutableStateOf("") }
   var currentQn by remember { mutableIntStateOf(requestedQn) }
   var servedQn by remember { mutableIntStateOf(0) }
   var qualities by remember { mutableStateOf<List<LiveQuality>>(emptyList()) }
@@ -146,6 +158,41 @@ fun LivePlayerScreen(
       .build()
   }
 
+  fun buildLiveMediaSource(
+    url: String,
+    format: String,
+    headers: com.kirin.bilitv.core.player.BiliPlaybackHeaders,
+  ): androidx.media3.exoplayer.source.MediaSource {
+    val dataSourceFactory = DefaultDataSource.Factory(
+      context,
+      BiliMediaDataSourceFactory(
+        client = appContainer.playbackHttpClient,
+        headers = headers,
+      ).create(),
+    )
+    val mediaItem = if (format == "flv") {
+      MediaItem.Builder()
+        .setUri(url)
+        .build()
+    } else {
+      MediaItem.Builder()
+        .setUri(url)
+        .setLiveConfiguration(
+          MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(LiveDefaults.LiveTargetOffsetMs)
+            .build(),
+        )
+        .build()
+    }
+    return if (format == "flv") {
+      ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+    } else {
+      HlsMediaSource.Factory(dataSourceFactory)
+        .setAllowChunklessPreparation(true)
+        .createMediaSource(mediaItem)
+    }
+  }
+
   // 返回键只退出直播页，不退出应用（S2 判据 5 保持）。
   BackHandler {
     android.util.Log.i(LiveRepository.LogTag, "back_pressed exit_live")
@@ -163,6 +210,10 @@ fun LivePlayerScreen(
             "first_frame_ms=$elapsed since=prepare_start since_create_ms=" + LiveLaunchClock.sinceStartMs(),
           )
         }
+        // 已出帧说明回退成功，任何迟到/重试期间的错误提示都要主动清掉。
+        errorText = ""
+        pendingPlayerError = ""
+        qualityError = ""
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
@@ -170,14 +221,50 @@ fun LivePlayerScreen(
           rebufferCount += 1
           android.util.Log.i(LiveRepository.LogTag, "rebuffer n=$rebufferCount")
         }
+        if (playbackState == androidx.media3.common.Player.STATE_READY) {
+          errorText = ""
+          pendingPlayerError = ""
+          qualityError = ""
+        }
+      }
+
+      override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isPlaying) {
+          errorText = ""
+          pendingPlayerError = ""
+          qualityError = ""
+        }
       }
 
       override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-        errorText = error.message.orEmpty()
+        val message = error.message.orEmpty()
         android.util.Log.e(
           LiveRepository.LogTag,
-          "player_error code=${error.errorCodeName} msg=${error.message}",
+          "player_error code=${error.errorCodeName} msg=$message " +
+            "state=${player.playbackState} first_frame=$firstFrameMs " +
+            "alternate=${activeAlternateIndex}/${alternateUrls.size} retry=$sourceRetryCount",
         )
+        // Source error 在首帧前很常见，先静默走备用 CDN（多线路），不要立刻挂红字。
+        if (firstFrameMs == 0L &&
+          player.playbackState != androidx.media3.common.Player.STATE_READY &&
+          !player.isPlaying
+        ) {
+          if (sourceRetryCount < LiveSourceMaxRetries && activeAlternateIndex < alternateUrls.size) {
+            activeAlternateIndex += 1
+            sourceRetryCount += 1
+            sourceRetryTick += 1
+            android.util.Log.i(
+              LiveRepository.LogTag,
+              "player_error_retry n=$sourceRetryCount url_index=$activeAlternateIndex",
+            )
+            return
+          }
+          // 回退链耗尽后仍不立即显示；由 pendingPlayerError 的宽限期决定是否挂红字。
+          pendingPlayerError = message
+        } else {
+          errorText = ""
+          pendingPlayerError = ""
+        }
       }
     }
     player.addListener(listener)
@@ -207,15 +294,23 @@ fun LivePlayerScreen(
 
   LaunchedEffect(roomId, currentQn) {
     errorText = ""
+    pendingPlayerError = ""
     qualityError = ""
+    firstFrameMs = 0L
+    sourceRetryCount = 0
+    activeAlternateIndex = 0
+    sourceRetryTick = 0
+    val loadStartedAtMs = android.os.SystemClock.elapsedRealtime()
     var lastError: Exception? = null
-    // FIX-REGRESSION-20261119：直播取流偶发 CDN/风控抖动，单次失败就置「直播加载失败」
-    // 会让本来能看的房间被误判。这里最多重试一次（1 秒），失败仍按原逻辑提示。
+    // FIX-REGRESSION-20261119：直播取流偶发 CDN/风控抖动，不能在第一次失败就挂红字。
+    // 先重试；全部失败后仍留 8 秒宽限，期间 ExoPlayer 若恢复出帧会主动清除。
     for (attempt in 0..1) {
       try {
         info = repository.getRoomInfo(roomId)
         val stream: LiveStreamInfo = repository.getStream(roomId, currentQn)
         streamUrl = stream.m3u8Url
+        streamFormat = stream.format
+        alternateUrls = stream.alternateUrls
         servedQn = stream.servedQn
         if (stream.qualities.isNotEmpty()) {
           qualities = stream.qualities
@@ -224,43 +319,16 @@ fun LivePlayerScreen(
           panelIndex = qualities.indexOfFirst { quality -> quality.qn == stream.servedQn }.coerceAtLeast(0)
         }
         val headers = repository.playbackHeaders()
-        val dataSourceFactory = DefaultDataSource.Factory(
-          context,
-          BiliMediaDataSourceFactory(
-            client = appContainer.playbackHttpClient,
-            headers = headers,
-          ).create(),
-        )
-        val mediaItem = if (stream.format == "flv") {
-          MediaItem.Builder()
-            .setUri(stream.m3u8Url)
-            .build()
-        } else {
-          MediaItem.Builder()
-            .setUri(stream.m3u8Url)
-            .setLiveConfiguration(
-              MediaItem.LiveConfiguration.Builder()
-                .setTargetOffsetMs(LiveDefaults.LiveTargetOffsetMs)
-                .build(),
-            )
-            .build()
-        }
-        val mediaSource = if (stream.format == "flv") {
-          // FIX-REGRESSION-20261119：FLV-only 房间走 Progressive，不再误报「直播加载失败」。
-          ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-        } else {
-          HlsMediaSource.Factory(dataSourceFactory)
-            .setAllowChunklessPreparation(true)
-            .createMediaSource(mediaItem)
-        }
+        playbackHeaders = headers
         prepareStartedAtMs.longValue = android.os.SystemClock.elapsedRealtime()
         android.util.Log.i(
           LiveRepository.LogTag,
           "prepare room=$roomId qn_req=$currentQn qn_served=${stream.servedQn} " +
+            "format=${stream.format} alternates=${stream.alternateUrls.size} " +
             "offset_ms=${LiveDefaults.LiveTargetOffsetMs} " +
             "qualities=${stream.qualities.joinToString { quality -> "${quality.qn}:${quality.desc}" }}",
         )
-        player.setMediaSource(mediaSource)
+        player.setMediaSource(buildLiveMediaSource(stream.m3u8Url, stream.format, headers))
         player.prepare()
         player.playWhenReady = true
         playerPaused = false
@@ -272,13 +340,55 @@ fun LivePlayerScreen(
         runCatching { player.stop() }
         // 取流结构问题（如本房间没有 HLS）重试无意义；仓库已按 250→150→80 回退过。
         if (error is IllegalLiveStateException) break
-        if (attempt == 0) delay(1_000L)
+        if (attempt == 0) delay(1_500L)
       }
     }
     if (lastError != null) {
-      errorText = lastError.message.orEmpty()
+      val waitedMs = android.os.SystemClock.elapsedRealtime() - loadStartedAtMs
+      val remainMs = (LiveLoadErrorGraceMs - waitedMs).coerceAtLeast(0L)
+      if (remainMs > 0) delay(remainMs)
+      if (firstFrameMs == 0L) {
+        errorText = lastError.message.orEmpty()
+        qualityError = qualityFailedText
+        android.util.Log.e(
+          LiveRepository.LogTag,
+          "load_failed_after_grace msg=${lastError.message} waited_ms=$waitedMs",
+        )
+      }
+    }
+  }
+
+  // Source error 且首帧未到时，按备用 CDN 线路重建 MediaSource；不立刻显示红字。
+  LaunchedEffect(sourceRetryTick) {
+    if (sourceRetryTick == 0) return@LaunchedEffect
+    val url = alternateUrls.getOrNull(activeAlternateIndex - 1) ?: return@LaunchedEffect
+    val headers = playbackHeaders ?: return@LaunchedEffect
+    errorText = ""
+    pendingPlayerError = ""
+    prepareStartedAtMs.longValue = android.os.SystemClock.elapsedRealtime()
+    android.util.Log.i(
+      LiveRepository.LogTag,
+      "source_retry room=$roomId n=$sourceRetryCount url_index=$activeAlternateIndex " +
+        "format=$streamFormat host=${runCatching { java.net.URI(url).host }.getOrDefault("?")}",
+    )
+    player.setMediaSource(buildLiveMediaSource(url, streamFormat.ifBlank { "ts" }, headers))
+    player.prepare()
+    player.playWhenReady = true
+    playerPaused = false
+  }
+
+  // 回退链耗尽后的宽限期：期间首帧/READY 会清空 pendingPlayerError，红字不再出现。
+  LaunchedEffect(pendingPlayerError) {
+    val message = pendingPlayerError
+    if (message.isBlank()) return@LaunchedEffect
+    delay(LivePlayerErrorGraceMs)
+    if (firstFrameMs == 0L &&
+      player.playbackState != androidx.media3.common.Player.STATE_READY &&
+      !player.isPlaying
+    ) {
+      errorText = message
       qualityError = qualityFailedText
-      android.util.Log.e(LiveRepository.LogTag, "load_failed msg=${lastError.message}")
+      android.util.Log.e(LiveRepository.LogTag, "player_error_after_grace msg=$message")
     }
   }
 

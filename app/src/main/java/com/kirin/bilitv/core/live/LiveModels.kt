@@ -37,6 +37,8 @@ data class LiveStreamInfo(
   val codec: String,
   val m3u8Url: String,
   val host: String,
+  /** 同一码流的其他 CDN 线路（url_info 多条 host），主线路 Source error 时按序回退。 */
+  val alternateUrls: List<String> = emptyList(),
   /** 本房间实际可选画质档位（来自 getRoomPlayInfo 的 accept_qn ∩ g_qn_desc）。 */
   val qualities: List<LiveQuality> = emptyList(),
 )

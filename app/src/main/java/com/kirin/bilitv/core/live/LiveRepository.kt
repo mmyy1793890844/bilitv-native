@@ -170,6 +170,31 @@ class LiveRepository(
   private fun pickHlsAvcTs(stream: JsonArray, roomId: Long, requestedQn: Int): StreamPick? {
     var best: StreamPick? = null
     var bestScore = Int.MAX_VALUE
+    // FIX-REGRESSION-20261119：同一房间通常下发多条 CDN url_info；主线路 Source error
+    // 时播放页按顺序切到备用线路，不要直接判死。
+    val allHlsUrls = buildList {
+      stream.forEach { element ->
+        val track = element as? JsonObject ?: return@forEach
+        if (track.string("protocol_name") != "http_hls") return@forEach
+        val formats = track["format"] as? JsonArray ?: return@forEach
+        formats.forEach { formatElement ->
+          val format = formatElement as? JsonObject ?: return@forEach
+          if (format.string("format_name") !in setOf("ts", "fmp4")) return@forEach
+          val codecs = format["codec"] as? JsonArray ?: return@forEach
+          codecs.forEach { codecElement ->
+            val codec = codecElement as? JsonObject ?: return@forEach
+            val baseUrl = codec.string("base_url")
+            if (baseUrl.isBlank()) return@forEach
+            (codec["url_info"] as? JsonArray)?.forEach { infoElement ->
+              val info = infoElement as? JsonObject ?: return@forEach
+              val host = info.string("host")
+              val extra = info.string("extra")
+              if (host.isNotBlank()) add(host + baseUrl + extra)
+            }
+          }
+        }
+      }
+    }.distinct()
     stream.forEach { element ->
       val track = element as? JsonObject ?: return@forEach
       val protocol = track.string("protocol_name")
@@ -186,22 +211,24 @@ class LiveRepository(
           // 优先 AVC（电视硬解最稳），HEVC 作为兜底；AV1 不主动选择。
           val codecRank = when (codecName) { "avc" -> 0; "hevc" -> 1; else -> return@forEach }
           val servedQn = codec["current_qn"]?.jsonPrimitive?.intOrNull ?: 0
-          val host = (codec["url_info"] as? JsonArray)
-            ?.firstOrNull()
-            ?.let { (it as? JsonObject)?.string("host") }
+          val urls = (codec["url_info"] as? JsonArray)
+            ?.mapNotNull { infoElement ->
+              val info = infoElement as? JsonObject ?: return@mapNotNull null
+              val host = info.string("host")
+              val extra = info.string("extra")
+              if (host.isBlank()) null else host + codec.string("base_url") + extra
+            }
             .orEmpty()
-          val extra = (codec["url_info"] as? JsonArray)
-            ?.firstOrNull()
-            ?.let { (it as? JsonObject)?.string("extra") }
-            .orEmpty()
+            .distinct()
           val baseUrl = codec.string("base_url")
-          if (host.isBlank() || baseUrl.isBlank()) return@forEach
+          if (urls.isEmpty() || baseUrl.isBlank()) return@forEach
           val acceptQn = (codec["accept_qn"] as? JsonArray)
             ?.mapNotNull { qn -> qn.jsonPrimitive.intOrNull }
             .orEmpty()
           val score = codecRank * 10_000 + kotlin.math.abs(servedQn - requestedQn)
           if (score < bestScore) {
             bestScore = score
+            val primaryUrl = urls.first()
             best = StreamPick(
               stream = LiveStreamInfo(
                 roomId = roomId,
@@ -210,8 +237,12 @@ class LiveRepository(
                 protocol = protocol,
                 format = formatName,
                 codec = codecName,
-                m3u8Url = host + baseUrl + extra,
-                host = host,
+                m3u8Url = primaryUrl,
+                host = (codec["url_info"] as? JsonArray)
+                  ?.firstOrNull()
+                  ?.let { (it as? JsonObject)?.string("host") }
+                  .orEmpty(),
+                alternateUrls = allHlsUrls.filter { it != primaryUrl },
               ),
               acceptQn = acceptQn,
             )
