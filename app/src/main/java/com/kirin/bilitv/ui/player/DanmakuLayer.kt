@@ -173,19 +173,46 @@ private fun List<DanmakuEntry>.toTextData(
     .toList()
 }
 
+internal data class DanmakuLaneMetrics(
+  val lineHeightPx: Float,
+  val lineMarginPx: Float,
+  val availableHeightPx: Float,
+  val lineCount: Int,
+  val fixedLineCount: Int,
+)
+
+internal fun calculateDanmakuLaneMetrics(
+  viewportHeightPx: Float,
+  fontSizePx: Float,
+  area: Float,
+): DanmakuLaneMetrics {
+  val lineHeightPx = (fontSizePx * 1.35f).coerceAtLeast(32f)
+  val lineMarginPx = (fontSizePx * 0.32f).coerceAtLeast(6f)
+  val lanePitchPx = lineHeightPx + lineMarginPx
+  val availableHeightPx = (viewportHeightPx * area.coerceIn(1f / 6f, 1f)).coerceAtLeast(lineHeightPx)
+  // Do not cap larger areas at 5/10 lanes: that made 1/4 through full screen render in the same top band.
+  val fullScreenLineCount = (viewportHeightPx / lanePitchPx).roundToInt().coerceAtLeast(1)
+  val lineCount = (availableHeightPx / lanePitchPx).roundToInt().coerceIn(1, fullScreenLineCount)
+  val fixedLineCount = (lineCount / 3).coerceAtLeast(1)
+  return DanmakuLaneMetrics(lineHeightPx, lineMarginPx, availableHeightPx, lineCount, fixedLineCount)
+}
+
 private fun DanmakuView.applyDanmakuConfig(config: DanmakuConfigKey) {
   val settings = config.settings
   val fontSizePx = config.fontSizePx
   val viewportHeightPx = config.viewportHeightPx
   val playbackSpeed = config.playbackSpeed
   val lowSpecMode = config.lowSpecMode
-  val lineHeightPx = (fontSizePx * 1.35f).coerceAtLeast(32f)
-  val lineMarginPx = (fontSizePx * 0.32f).coerceAtLeast(6f)
-  val availableHeightPx = (viewportHeightPx * settings.area.coerceIn(1f / 6f, 1f)).coerceAtLeast(lineHeightPx)
-  val lineCount = (availableHeightPx / (lineHeightPx + lineMarginPx))
-    .roundToInt()
-    .coerceIn(1, if (lowSpecMode) 5 else 10)
-  val fixedLineCount = (lineCount / 3).coerceIn(1, if (lowSpecMode) 1 else 3)
+  val metrics = calculateDanmakuLaneMetrics(viewportHeightPx, fontSizePx, settings.area)
+  val lineHeightPx = metrics.lineHeightPx
+  val lineMarginPx = metrics.lineMarginPx
+  val lineCount = metrics.lineCount
+  val fixedLineCount = metrics.fixedLineCount
+  Log.i(
+    DanmakuAreaLogTag,
+    "area_config area=${settings.area} viewportHeightPx=${viewportHeightPx.roundToInt()} " +
+      "availableHeightPx=${metrics.availableHeightPx.roundToInt()} lineCount=$lineCount fixedLineCount=$fixedLineCount",
+  )
   val baseMoveTimeMs = ((13 - settings.speed.coerceIn(3, 7)) * 1000L).coerceIn(6000L, 10000L)
   val effectivePlaybackSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
 
@@ -231,3 +258,4 @@ private val DanmakuMode.layerType: Int
 
 private const val StandardMaxDanmakuEntries = 5000
 private const val LowSpecMaxDanmakuEntries = 1200
+private const val DanmakuAreaLogTag = "KirinTV:Danmaku"

@@ -2856,13 +2856,13 @@ private fun Float.areaText(): String {
 }
 
 @StringRes
-private fun Float.areaTextRes(): Int {
-  return when {
-    this >= 1f -> R.string.player_area_full
-    this >= 0.75f -> R.string.player_area_three_quarters
-    this >= 0.5f -> R.string.player_area_half
-    this >= 0.166f -> R.string.player_area_sixth
-    else -> R.string.player_area_quarter
+internal fun Float.areaTextRes(): Int {
+  return when (nearestFloatOptionIndex(this, DanmakuAreaOptions)) {
+    4 -> R.string.player_area_full
+    3 -> R.string.player_area_three_quarters
+    2 -> R.string.player_area_half
+    1 -> R.string.player_area_quarter
+    else -> R.string.player_area_sixth
   }
 }
 
@@ -2923,10 +2923,14 @@ internal fun adjustDanmakuSettings(settings: DanmakuSettings, rowIndex: Int, del
 }
 
 private fun stepFloat(current: Float, values: List<Float>, delta: Int): Float {
-  val index = values.indexOf(current).takeIf { it >= 0 }
-    ?: values.indexOfFirst { value -> value >= current }.takeIf { it >= 0 }
-    ?: 0
+  // Persisted floats and older builds may differ from the canonical option by a few ULPs.
+  // Snap to the nearest existing step before applying delta; ceiling-search skips 1/4 after 1/6 drift.
+  val index = nearestFloatOptionIndex(current, values)
   return values[(index + delta).coerceIn(0, values.lastIndex)]
+}
+
+private fun nearestFloatOptionIndex(current: Float, values: List<Float>): Int {
+  return values.indices.minByOrNull { index -> abs(values[index] - current) } ?: 0
 }
 
 private fun stepInt(current: Int, values: List<Int>, delta: Int): Int {
