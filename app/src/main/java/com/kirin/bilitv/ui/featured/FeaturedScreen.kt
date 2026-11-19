@@ -94,6 +94,7 @@ import com.kirin.bilitv.ui.player.PlayerSpeedOptions
 import com.kirin.bilitv.ui.player.TripleMenuLikeIndex
 import com.kirin.bilitv.ui.player.adjustDanmakuSettings
 import com.kirin.bilitv.ui.player.formatCompactCountText
+import com.kirin.bilitv.ui.player.pubdateText
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliColors
 import com.kirin.bilitv.ui.theme.BiliMotion
@@ -955,7 +956,7 @@ private fun FeaturedInlineFeed(
         exit = fadeOut(animationSpec = tween(durationMillis = BiliMotion.OverlayMs)),
       ) {
         Box(modifier = Modifier.fillMaxSize()) {
-          // 顶部信息层：标题 + UP主/时长/播放量，两行封顶（第三行状态行已删，3 米外读不出）。
+          // 顶部信息层：标题 + UP主/时长/发布日期/播放量，两行封顶（第三行状态行已删，3 米外读不出）。
           Column(
             modifier = Modifier
               .fillMaxWidth()
@@ -993,7 +994,9 @@ private fun FeaturedInlineFeed(
                   overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(BiliSpacing.Sm))
-                // UIUX-01：meta 行与普通播放同一套玩家信息条目（UP 主 / 时长 / 播放量，同一图标尺寸与字级）。
+                // UIUX-01：meta 行与普通播放同一套玩家信息条目（UP 主 / 时长 / 发布日期 / 播放量，
+                // 同一图标尺寸与字级）。FIX-META-01：发布日期读推荐接口真实的 pubdate；
+                // 字段为 0 时跳过，不显示 1970，也不伪造日期。
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
@@ -1008,6 +1011,13 @@ private fun FeaturedInlineFeed(
                     )
                   }
                   PlayerMetaItem(iconRes = R.drawable.ic_player_duration, text = video.durationText())
+                  val pubdate = video.pubdateText()
+                  if (pubdate.isNotBlank()) {
+                    PlayerMetaItem(
+                      iconRes = R.drawable.ic_player_calendar,
+                      text = stringResource(R.string.player_meta_pubdate, pubdate),
+                    )
+                  }
                   if (video.view > 0) {
                     PlayerMetaItem(
                       iconRes = R.drawable.ic_video_play_count,

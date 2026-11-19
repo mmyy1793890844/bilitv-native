@@ -62,6 +62,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.model.VideoSummary
+import com.kirin.bilitv.ui.shell.PageBackInterceptor
+import com.kirin.bilitv.ui.shell.RegisterPageBackHandler
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.common.VideoGridSkeleton
 import com.kirin.bilitv.ui.focus.BiliFocusableSurface
@@ -107,6 +109,7 @@ internal fun SearchScreen(
   onRestoreFocusHandled: (Int) -> Unit,
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
+  backInterceptor: PageBackInterceptor? = null,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
   val interactionMode = LocalInteractionMode.current
@@ -168,6 +171,16 @@ internal fun SearchScreen(
         },
       )
     } else {
+      // FIX-BACK-01：结果页的返回 = 回键盘（与页面里原有的 onBackToKeyboard 同一动作），
+      // 注册到壳层，否则根预览会先吃掉 Back 并弹「再按一次退出APP」。
+      RegisterPageBackHandler(
+        interceptor = backInterceptor,
+        enabled = true,
+      ) {
+        viewModel.backToKeyboard()
+        returnFocusToKeyboard = true
+        true
+      }
       SearchResultsView(
         query = query,
         viewModel = viewModel,

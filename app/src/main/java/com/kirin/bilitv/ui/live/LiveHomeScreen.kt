@@ -67,6 +67,8 @@ import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
+import com.kirin.bilitv.ui.shell.PageBackInterceptor
+import com.kirin.bilitv.ui.shell.RegisterPageBackHandler
 import com.kirin.bilitv.ui.theme.LocalHomeColors
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -98,6 +100,7 @@ internal fun LiveHomeScreen(
   onBackToHeader: () -> Unit,
   enterDownTick: Int = 0,
   onEnterDownHandled: () -> Unit = {},
+  backInterceptor: PageBackInterceptor? = null,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
   val scope = rememberCoroutineScope()
@@ -384,6 +387,19 @@ internal fun LiveHomeScreen(
         )
         true
       }
+      else -> false
+    }
+  }
+
+  // FIX-BACK-01：页面级返回注册到壳层（焦点在本页或键盘浮层时生效）。
+  // 根预览此前会先吃掉 Back，导致键盘/分区详情/回顶部栏三条返回语义都失效。
+  RegisterPageBackHandler(backInterceptor, enabled = pageFocused || keypadVisible) {
+    when {
+      keypadVisible -> {
+        keypadVisible = false
+        true
+      }
+      pageFocused -> handlePageKey(Key.Back)
       else -> false
     }
   }

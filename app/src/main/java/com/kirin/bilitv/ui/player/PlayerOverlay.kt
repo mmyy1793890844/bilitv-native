@@ -2149,7 +2149,7 @@ private fun VideoPanelRow(
   val separator = stringResource(R.string.player_meta_separator)
   val viewText = if (video.view > 0) video.view.formatCompactCountText() else ""
   val danmakuText = if (video.danmaku > 0) video.danmaku.formatCompactCountText() else ""
-  val pubdateText = video.panelPubdateText()
+  val pubdateText = video.pubdateText()
   val metaText = listOf(
     ownerName.takeIf { showOwnerName }.orEmpty(),
     pubdateText,
@@ -2812,12 +2812,6 @@ private fun String.withCodecLabel(codec: String): String {
 private fun PlaybackEpisode.panelTitle(index: Int): String {
   val pageIndex = page.takeIf { it > 0 } ?: index + 1
   return if (title.isBlank()) "P$pageIndex" else "P$pageIndex $title"
-}
-
-private fun VideoSummary.panelPubdateText(): String {
-  if (pubdate <= 0L) return ""
-  val date = Date(pubdate * 1000L)
-  return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
 }
 
 private fun PlayerComment.commentTimeText(): String {

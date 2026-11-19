@@ -53,6 +53,7 @@ import com.kirin.bilitv.core.pgc.isPgcModule
 import com.kirin.bilitv.ui.common.FeedStatusScreen
 import com.kirin.bilitv.ui.common.VideoGridSkeleton
 import com.kirin.bilitv.ui.live.LiveHomeScreen
+import com.kirin.bilitv.ui.shell.PageBackInterceptor
 import com.kirin.bilitv.ui.live.LiveHomeViewModel
 import com.kirin.bilitv.ui.glass.biliLiquidGlassSurface
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
@@ -94,6 +95,7 @@ internal fun RecommendScreen(
   liveViewModel: LiveHomeViewModel,
   pgcViewModel: PgcHomeViewModel,
   onLiveRoomSelected: (Long) -> Unit,
+  backInterceptor: PageBackInterceptor? = null,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
   val sections = viewState.sections
@@ -180,6 +182,7 @@ internal fun RecommendScreen(
           },
           enterDownTick = liveEnterDownTick,
           onEnterDownHandled = { liveEnterDownTick = 0 },
+          backInterceptor = backInterceptor,
         )
         // vc146：动漫 / 影视改为 PGC 横滑海报模块，原 newlist UGC 网格不再走这两个分区。
         activeSection.isPgcModule -> PgcSectionScreen(
@@ -195,6 +198,7 @@ internal fun RecommendScreen(
             runCatching { selectedSectionFocusRequester.requestFocus() }.isSuccess
           },
           onVideoSelected = onVideoSelected,
+          backInterceptor = backInterceptor,
         )
         else -> when (val currentState = state) {
         RecommendState.Loading -> VideoGridSkeleton()

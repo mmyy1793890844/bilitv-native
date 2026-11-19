@@ -72,6 +72,8 @@ import com.kirin.bilitv.ui.theme.BiliFocus
 import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.LocalHomeColors
+import com.kirin.bilitv.ui.shell.PageBackInterceptor
+import com.kirin.bilitv.ui.shell.RegisterPageBackHandler
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -103,6 +105,7 @@ internal fun PgcSectionScreen(
   onMoveLeftToNav: () -> Boolean,
   onBackToHeader: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
+  backInterceptor: PageBackInterceptor? = null,
 ) {
   val baseRows = section.pgcRows ?: return
   val allStates by viewModel.states.collectAsState()
@@ -240,6 +243,12 @@ internal fun PgcSectionScreen(
       delay(2500)
       viewModel.consumeMessage(section)
     }
+  }
+
+  // FIX-BACK-01：分区页返回 = 回顶部栏。页面内的 onPreviewKeyEvent 在壳层根预览之后，
+  // 此前被吞掉；这里注册给壳层，且只在页面真正持有焦点时生效。
+  RegisterPageBackHandler(backInterceptor, enabled = pageFocused) {
+    if (pageFocused) onBackToHeader() else false
   }
 
   BoxWithConstraints(

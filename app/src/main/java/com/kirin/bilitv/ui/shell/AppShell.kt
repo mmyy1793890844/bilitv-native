@@ -294,6 +294,8 @@ fun BiliTvApp(
   var featuredStopPlaybackKey by remember { mutableIntStateOf(0) }
   // UIUX-01：精选页覆盖层（设置面板/三连菜单）的返回优先权。壳层根预览先问它，避免面板开着按返回直接退页。
   val featuredBackInterceptor = remember { FeaturedBackInterceptor() }
+  // FIX-BACK-01：搜索页/PGC 分区/直播首页的页面级返回优先权（此前被壳层根预览吞掉）。
+  val pageBackInterceptor = remember { PageBackInterceptor() }
   var lastNonSettingsDestination by remember { mutableStateOf(AppDestination.Recommend) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
@@ -862,7 +864,11 @@ fun BiliTvApp(
             .onPreviewKeyEvent { event ->
               if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
                 // UIUX-01：精选页覆盖层（设置面板/三连菜单）优先消费，只有它说「没开」才走壳层退页。
+                // FIX-BACK-01：其次问页面级返回（搜索回键盘 / PGC 回顶部栏 / 直播收键盘），
+                //             最后才是壳层退出确认。页面返回只在对应页面注册，不影响主页/精选。
                 if (featuredBackInterceptor.handler?.invoke() == true) {
+                  true
+                } else if (pageBackInterceptor.dispatch()) {
                   true
                 } else {
                   handleShellBack()
@@ -890,7 +896,11 @@ fun BiliTvApp(
           )
         }
     BackHandler(enabled = activePlaybackRequest == null && !playbackSharedTransitionActive) {
-          handleShellBack()
+          // FIX-BACK-01：手势/系统返回同样先问页面与精选覆盖层，保持与物理 BACK 一条语义。
+          val handled = featuredBackInterceptor.handler?.invoke() == true || pageBackInterceptor.dispatch()
+          if (!handled) {
+            handleShellBack()
+          }
         }
 	        AdaptiveAppScaffold(
 	          selectedDestination = selectedDestination,
@@ -952,6 +962,7 @@ fun BiliTvApp(
                   liveViewModel = liveHomeViewModel,
                   pgcViewModel = pgcHomeViewModel,
                   onLiveRoomSelected = ::startLiveRoom,
+                  backInterceptor = pageBackInterceptor,
                 )
                 AppDestination.Featured -> FeaturedScreen(
                   viewModel = featuredViewModel,
@@ -988,6 +999,7 @@ fun BiliTvApp(
                   onVideoSelected = { video ->
                     startPlaybackFromCard(video)
                   },
+                  backInterceptor = pageBackInterceptor,
                 )
                 AppDestination.History -> HistoryBoardScreen(
                   historyViewModel = historyFeedViewModel,
