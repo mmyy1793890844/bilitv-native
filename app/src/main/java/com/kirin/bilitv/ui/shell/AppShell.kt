@@ -185,7 +185,6 @@ fun BiliTvApp(
   val interactionProfile = rememberInteractionProfile()
   val interactionMode = interactionProfile.legacyMode
   val tvInteractionEnabled = interactionMode == InteractionMode.Tv
-  val codecCapability = remember(codecCapabilityProbe) { codecCapabilityProbe.probe() }
   val autoConfirmOnFocus = settings.autoConfirmOnFocus && tvInteractionEnabled
   val autoRefreshOnSwitch = autoConfirmOnFocus && settings.autoRefreshOnSwitch
   val liquidGlassCardsSupported = remember { supportsLiquidGlassCards() }
@@ -1037,7 +1036,7 @@ fun BiliTvApp(
                 AppDestination.Settings -> SettingsScreen(
                   settings = settings,
                   cacheSizeText = cacheSizeBytes?.let(::formatCacheSize) ?: stringResource(R.string.settings_clear_cache_calculating),
-                  codecCapability = codecCapability,
+                  codecCapabilityProbe = codecCapabilityProbe,
                   firstItemFocusRequester = shellFocusState.settingsFocusRequester,
                   onMoveLeftToNav = ::requestSidebarFocus,
                   onVisualPerformanceModeChange = { mode ->

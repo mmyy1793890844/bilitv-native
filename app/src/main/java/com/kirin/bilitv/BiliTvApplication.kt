@@ -23,6 +23,8 @@ class BiliTvApplication : Application(), ImageLoaderFactory {
     appContainer = AppContainer(this)
     // T-25 a：把持久化设置先读进内存快照，首帧直接用它，Tab 数与主题色不再读回后跳变。
     backgroundScope.launch { runCatching { appContainer.appSettingsStore.warmUp() } }
+    // 编解码能力枚举是硬件查询，不能占用首帧；后台预热后设置页/播放只读缓存。
+    backgroundScope.launch { runCatching { appContainer.codecCapabilityProbe.probe() } }
   }
 
   override fun newImageLoader(): ImageLoader {

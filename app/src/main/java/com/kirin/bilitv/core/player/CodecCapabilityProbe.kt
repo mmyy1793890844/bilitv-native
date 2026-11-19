@@ -22,7 +22,11 @@ data class CodecCapability(
 }
 
 class CodecCapabilityProbe {
+  private var cached: CodecCapability? = null
+
+  @Synchronized
   fun probe(): CodecCapability {
+    cached?.let { return it }
     val mimeTypes = decoderMimeTypes()
     val capability = CodecCapability(
       supportsH264 = "video/avc" in mimeTypes,
@@ -33,6 +37,7 @@ class CodecCapabilityProbe {
       LogTag,
       "Hardware codecs h264=${capability.supportsH264} h265=${capability.supportsH265} av1=${capability.supportsAv1}",
     )
+    cached = capability
     return capability
   }
 

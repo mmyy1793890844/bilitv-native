@@ -31,6 +31,7 @@ import com.kirin.bilitv.R
 import com.kirin.bilitv.core.i18n.ChineseTextVariant
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.player.CodecCapability
+import com.kirin.bilitv.core.player.CodecCapabilityProbe
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.settings.AppSettings
@@ -48,7 +49,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
   settings: AppSettings,
   cacheSizeText: String,
-  codecCapability: CodecCapability,
+  codecCapabilityProbe: CodecCapabilityProbe,
   firstItemFocusRequester: FocusRequester,
   onMoveLeftToNav: () -> Boolean,
   onVisualPerformanceModeChange: (AppVisualPerformanceMode) -> Unit,
@@ -74,6 +75,8 @@ fun SettingsScreen(
   onCheckUpdate: () -> Unit,
   updateRowValue: String,
 ) {
+  // 只有进入设置页才需要编解码能力；Application 已后台预热，这里通常直接命中缓存。
+  val codecCapability = remember(codecCapabilityProbe) { codecCapabilityProbe.probe() }
   val settingsListState = rememberLazyListState()
   val coroutineScope = rememberCoroutineScope()
   val density = LocalDensity.current
