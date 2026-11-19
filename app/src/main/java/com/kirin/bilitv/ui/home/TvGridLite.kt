@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateSetOf
@@ -381,9 +382,14 @@ private fun TvVideoGridLite(
           repeat(columns) { column ->
             val index = row * columns + column
             if (index < videos.size) {
+              // 每张卡只观察「自己是否被选中」。直接读父级 selectedIndex 会让
+              // 每次上下移动都令整屏可见卡片一起重组（实测单帧 100ms+）。
+              val selected by remember(index) {
+                derivedStateOf { index == selectedIndex }
+              }
               LiteVideoCard(
                 video = videos[index],
-                selected = index == selectedIndex,
+                selected = selected,
                 cardWidth = cardWidth,
                 coverHeight = coverHeight,
               )
