@@ -247,6 +247,7 @@
     <string name="player_area_full">&#x6EE1;&#x5C4F;</string>
     <string name="player_area_three_quarters">3/4&#x5C4F;</string>
     <string name="player_area_half">&#x534A;&#x5C4F;</string>
+    <string name="player_area_sixth">1/6&#x5C4F;&#xFF08;&#x6700;&#x4E0A;&#x65B9;&#xFF09;</string>
     <string name="player_area_quarter">1/4&#x5C4F;</string>
     <string name="player_speed_value">%1$.1f &#x500D;</string>
     <string name="player_meta_pubdate">&#x53D1;&#x5E03;&#x4E8E;%1$s</string>
@@ -330,7 +331,10 @@
   <string name="live_area_to_rooms">进分区看看</string>
   <string name="live_area_back">返回分区</string>
   <string name="live_loading">正在加载…</string>
-  <string name="live_player_hint">按确认键调节画质与弹幕</string>
+  <string name="live_player_hint">菜单键调画质/弹幕 · 确认键暂停</string>
+  <string name="live_player_paused">已暂停 · 按确认键继续</string>
+  <string name="live_player_danmaku_connecting">弹幕连接中…</string>
+  <string name="live_player_danmaku_waiting">弹幕已连接，等待消息…</string>
   <string name="live_player_quality">画质</string>
   <string name="live_player_danmaku">弹幕</string>
   <string name="live_player_danmaku_on">开</string>

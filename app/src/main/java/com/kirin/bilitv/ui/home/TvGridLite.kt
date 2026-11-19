@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,8 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -384,12 +388,12 @@ private fun TvVideoGridLite(
             if (index < videos.size) {
               // 每张卡只观察「自己是否被选中」。直接读父级 selectedIndex 会让
               // 每次上下移动都令整屏可见卡片一起重组（实测单帧 100ms+）。
-              val selected by remember(index) {
+              val selectedState = remember(index) {
                 derivedStateOf { index == selectedIndex }
               }
               LiteVideoCard(
                 video = videos[index],
-                selected = selected,
+                selectedState = selectedState,
                 cardWidth = cardWidth,
                 coverHeight = coverHeight,
               )
@@ -406,10 +410,11 @@ private fun TvVideoGridLite(
 @Composable
 private fun LiteVideoCard(
   video: VideoSummary,
-  selected: Boolean,
+  selectedState: State<Boolean>,
   cardWidth: Dp,
   coverHeight: Dp,
 ) {
+  val selected = selectedState.value
   val colors = LocalHomeColors.current
   val performancePolicy = LocalBiliPerformancePolicy.current
   val context = LocalContext.current
@@ -437,13 +442,18 @@ private fun LiteVideoCard(
     modifier = Modifier
       .width(cardWidth)
       .height(coverHeight + LiteInfoBlockHeight)
-      .then(
-        if (selected) {
-          Modifier.border(LiteGridFocusBorderWidth, colors.accent, cardShape)
-        } else {
-          Modifier
-        },
-      )
+      // 焦点框在 draw 阶段统一读取同一个 selectedState，不再由每张卡各自
+      // 在 composition 里做边框；这样切换卡片时不会出现旧框+新框各画一帧。
+      .drawWithContent {
+        drawContent()
+        if (selectedState.value) {
+          drawRoundRect(
+            color = colors.accent,
+            cornerRadius = CornerRadius(BiliRadius.Card.toPx()),
+            style = Stroke(width = LiteGridFocusBorderWidth.toPx()),
+          )
+        }
+      }
       .padding(LiteGridCardInnerPadding)
       .semantics(mergeDescendants = true) { contentDescription = description },
   ) {

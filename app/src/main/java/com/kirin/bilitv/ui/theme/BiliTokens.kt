@@ -331,6 +331,11 @@ object BiliMotion {
   const val FocusSpringDampingRatio = 0.86f
   const val FocusSpringStiffness = 560f
   const val PlayerControlsAutoHideMs = 4_000L
+  // B11：精选自动亮起（上下切条）约 2 秒；菜单键主动调出约 5 秒，明确区分两套停留时长。
+  const val FeaturedControlsAutoHideMs = 2_000L
+  const val FeaturedMenuAutoHideMs = 5_000L
+  // B10：播放页/精选页连按两次返回的确认窗口。
+  const val PlayerBackConfirmWindowMs = 2_000L
   // UIUX-01：首次进入精选的按键提示停留时长；切条时信息层 crossfade 时长
   const val PlayerHintFirstEntryMs = 3_000L
   const val PlayerMediaSwitchFadeMs = 160

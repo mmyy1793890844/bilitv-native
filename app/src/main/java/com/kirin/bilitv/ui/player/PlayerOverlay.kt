@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1047,6 +1048,19 @@ internal fun PlayerControlRow(
           TripleChargeRing(
             progress = chargeProgress,
             modifier = Modifier.size(BiliSizing.PlayerControlIconButtonSize),
+          )
+        }
+        // B8：弹幕开关必须一眼看出当前状态；只靠粉/灰图标不够明确。
+        if (control == PlayerControl.Danmaku) {
+          Text(
+            text = stringResource(
+              if (danmakuEnabled) R.string.player_value_on else R.string.player_value_off,
+            ),
+            color = tint,
+            fontSize = BiliTypography.CardMeta,
+            modifier = Modifier
+              .align(Alignment.BottomEnd)
+              .offset(x = -BiliSpacing.Xxs, y = -BiliSpacing.Xxs),
           )
         }
       }
@@ -2847,6 +2861,7 @@ private fun Float.areaTextRes(): Int {
     this >= 1f -> R.string.player_area_full
     this >= 0.75f -> R.string.player_area_three_quarters
     this >= 0.5f -> R.string.player_area_half
+    this >= 0.166f -> R.string.player_area_sixth
     else -> R.string.player_area_quarter
   }
 }
@@ -2893,7 +2908,7 @@ internal const val DanmakuSettingsRowCount = 7
 /** 弹幕设置面板的档位表：两界面共用，避免精选/普通播放各调一套手感。 */
 internal val DanmakuOpacityOptions = listOf(0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f)
 internal val DanmakuFontSizeOptions = listOf(16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36)
-internal val DanmakuAreaOptions = listOf(0.25f, 0.5f, 0.75f, 1.0f)
+internal val DanmakuAreaOptions = listOf(1f / 6f, 0.25f, 0.5f, 0.75f, 1.0f)
 internal val DanmakuSpeedOptions = listOf(3, 4, 5, 6, 7)
 
 /** 左右调整弹幕设置行；返回 null 表示该行不可左右调。 */

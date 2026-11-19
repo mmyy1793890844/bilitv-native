@@ -181,7 +181,7 @@ private fun DanmakuView.applyDanmakuConfig(config: DanmakuConfigKey) {
   val lowSpecMode = config.lowSpecMode
   val lineHeightPx = (fontSizePx * 1.35f).coerceAtLeast(32f)
   val lineMarginPx = (fontSizePx * 0.32f).coerceAtLeast(6f)
-  val availableHeightPx = (viewportHeightPx * settings.area.coerceIn(0.25f, 1f)).coerceAtLeast(lineHeightPx)
+  val availableHeightPx = (viewportHeightPx * settings.area.coerceIn(1f / 6f, 1f)).coerceAtLeast(lineHeightPx)
   val lineCount = (availableHeightPx / (lineHeightPx + lineMarginPx))
     .roundToInt()
     .coerceIn(1, if (lowSpecMode) 5 else 10)

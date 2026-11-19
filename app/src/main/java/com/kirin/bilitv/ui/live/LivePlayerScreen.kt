@@ -56,6 +56,7 @@ import com.kirin.bilitv.core.app.AppBackgroundRelease
 import com.kirin.bilitv.core.app.PlaybackOwners
 import com.kirin.bilitv.core.live.LiveDanmakuClient
 import com.kirin.bilitv.core.live.LiveDanmakuMessage
+import com.kirin.bilitv.core.live.LiveDanmuInfo
 import com.kirin.bilitv.core.live.LiveDanmakuState
 import com.kirin.bilitv.core.live.LiveDefaults
 import com.kirin.bilitv.core.live.LiveLaunchClock
@@ -117,6 +118,7 @@ fun LivePlayerScreen(
   var qualityError by remember { mutableStateOf("") }
   var danmakuEnabled by remember { mutableStateOf(true) }
   var danmakuState by remember { mutableStateOf(LiveDanmakuState.Connecting) }
+  var playerPaused by remember { mutableStateOf(false) }
   val danmakuMessages = remember { mutableStateListOf<LiveDanmakuMessage>() }
 
   val focusRequester = remember { FocusRequester() }
@@ -244,6 +246,7 @@ fun LivePlayerScreen(
       player.setMediaSource(mediaSource)
       player.prepare()
       player.playWhenReady = true
+      playerPaused = false
       qualityError = ""
     } catch (error: Exception) {
       errorText = error.message.orEmpty()
@@ -259,16 +262,26 @@ fun LivePlayerScreen(
       danmakuMessages.clear()
       return@LaunchedEffect
     }
-    val danmuInfo = runCatching { repository.getDanmuInfo(roomId) }.getOrNull()
+    val danmuInfo =
+      runCatching {
+        var info: LiveDanmuInfo? = null
+        // token 请求偶发 -352/超时；一次失败就整场置灰是“有时有、有时没有”的主因之一。
+        for (attempt in 0..2) {
+          info = runCatching { repository.getDanmuInfo(roomId) }.getOrNull()
+          if (info?.token?.isNotBlank() == true && info?.primaryHost?.isNotBlank() == true) break
+          if (attempt < 2) delay(1_500L * (attempt + 1))
+        }
+        info
+      }.getOrNull()
     if (danmuInfo == null || danmuInfo.primaryHost.isBlank() || danmuInfo.token.isBlank()) {
       android.util.Log.e(LiveRepository.LogTag, "danmaku_info_unavailable room=$roomId")
-      // vc144：token / host 拿不到就直接标记不可用，不再每 3 秒重连。
+      // token / host 拿不到时仍允许用户关开一次弹幕触发重试，而不是永久置灰。
       danmakuState = LiveDanmakuState.Unavailable
       return@LaunchedEffect
     }
     danmakuState = LiveDanmakuState.Connecting
     danmakuClient.connect(
-      host = danmuInfo.primaryHost,
+      hosts = danmuInfo.hosts.ifEmpty { listOf(danmuInfo.primaryHost) },
       port = danmuInfo.wssPort,
       plainPort = danmuInfo.wsPort,
       token = danmuInfo.token,
@@ -325,21 +338,32 @@ fun LivePlayerScreen(
           }
           Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
             if (!panelVisible) {
-              panelIndex = qualities.indexOfFirst { quality -> quality.qn == currentQn }.coerceAtLeast(0)
-              panelVisible = true
+              // 直播不能真正“回到暂停点”继续：暂停时冻结当前画面，恢复时 seek 到直播边缘。
+              playerPaused = !playerPaused
+              if (playerPaused) {
+                player.pause()
+              } else {
+                runCatching { player.seekToDefaultPosition() }
+                player.play()
+              }
             } else {
               val quality = qualities.getOrNull(panelIndex)
               if (quality == null) {
-                // 弹幕不可用（token/WS 连续失败）时这一行置灰且不可切换。
-                if (danmakuState != LiveDanmakuState.Unavailable) {
-                  danmakuEnabled = !danmakuEnabled
-                }
+                // 弹幕不可用时允许关/开一次，触发 LaunchedEffect 重新取 token。
+                danmakuEnabled = !danmakuEnabled
               } else if (quality.qn != currentQn) {
                 currentQn = quality.qn
                 panelVisible = false
               } else {
                 panelVisible = false
               }
+            }
+            true
+          }
+          Key.Menu -> {
+            panelVisible = !panelVisible
+            if (panelVisible) {
+              panelIndex = qualities.indexOfFirst { quality -> quality.qn == currentQn }.coerceAtLeast(0)
             }
             true
           }
@@ -446,6 +470,21 @@ fun LivePlayerScreen(
       }
     }
 
+    if (danmakuEnabled && danmakuMessages.isEmpty() && !panelVisible) {
+      Text(
+        text = when (danmakuState) {
+          LiveDanmakuState.Unavailable -> stringResource(R.string.live_player_danmaku_unavailable)
+          LiveDanmakuState.Connecting -> stringResource(R.string.live_player_danmaku_connecting)
+          LiveDanmakuState.Connected -> stringResource(R.string.live_player_danmaku_waiting)
+        },
+        color = if (danmakuState == LiveDanmakuState.Unavailable) BiliColors.TextTertiary else BiliColors.TextSecondary,
+        fontSize = BiliTypography.PlayerStatus,
+        modifier = Modifier
+          .align(Alignment.TopEnd)
+          .padding(top = BiliSpacing.Xxl + BiliSpacing.Lg, end = BiliSpacing.Xl),
+      )
+    }
+
     if (danmakuEnabled && danmakuMessages.isNotEmpty()) {
       Column(
         modifier = Modifier
@@ -478,8 +517,12 @@ fun LivePlayerScreen(
 
     if (!panelVisible) {
       Text(
-        text = stringResource(R.string.live_player_hint),
-        color = BiliColors.TextTertiary,
+        text = if (playerPaused) {
+          stringResource(R.string.live_player_paused)
+        } else {
+          stringResource(R.string.live_player_hint)
+        },
+        color = if (playerPaused) BiliColors.BiliPink else BiliColors.TextTertiary,
         fontSize = BiliTypography.PlayerStatus,
         modifier = Modifier
           .align(Alignment.BottomStart)

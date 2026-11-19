@@ -15,7 +15,7 @@ class DanmakuSettingsStore(private val context: Context) {
       enabled = preferences[Keys.Enabled] ?: true,
       opacity = (preferences[Keys.Opacity] ?: 0.8f).coerceIn(0.1f, 1f),
       fontSize = (preferences[Keys.FontSize] ?: DefaultFontSize).coerceAtLeast(MinFontSize),
-      area = (preferences[Keys.Area] ?: 0.5f).coerceIn(0.25f, 1f),
+      area = (preferences[Keys.Area] ?: 0.5f).coerceIn(1f / 6f, 1f),
       speed = (preferences[Keys.Speed] ?: DefaultSpeed).coerceIn(MinSpeed, MaxSpeed),
       allowTop = preferences[Keys.AllowTop] ?: true,
       allowBottom = preferences[Keys.AllowBottom] ?: true,
@@ -27,7 +27,7 @@ class DanmakuSettingsStore(private val context: Context) {
       preferences[Keys.Enabled] = settings.enabled
       preferences[Keys.Opacity] = settings.opacity.coerceIn(0.1f, 1f)
       preferences[Keys.FontSize] = settings.fontSize.coerceAtLeast(MinFontSize)
-      preferences[Keys.Area] = settings.area.coerceIn(0.25f, 1f)
+      preferences[Keys.Area] = settings.area.coerceIn(1f / 6f, 1f)
       preferences[Keys.Speed] = settings.speed.coerceIn(MinSpeed, MaxSpeed)
       preferences[Keys.AllowTop] = settings.allowTop
       preferences[Keys.AllowBottom] = settings.allowBottom
@@ -54,7 +54,7 @@ class DanmakuSettingsStore(private val context: Context) {
 
   suspend fun setArea(area: Float) {
     context.biliDataStore.edit { preferences ->
-      preferences[Keys.Area] = area.coerceIn(0.25f, 1f)
+      preferences[Keys.Area] = area.coerceIn(1f / 6f, 1f)
     }
   }
 

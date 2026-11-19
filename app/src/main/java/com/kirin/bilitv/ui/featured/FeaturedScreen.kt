@@ -248,6 +248,7 @@ private fun FeaturedInlineFeed(
   // 控件层亮起的单调时钟时刻：自动隐藏按「亮起后 4000ms」计时，而不是按协程启动时刻，
   // 避免换片卡顿让 recomposition 迟到、实际停留时间被拖长。
   var controlsShownAtMs by remember { mutableLongStateOf(0L) }
+  var controlsHideDelayMs by remember { mutableLongStateOf(BiliMotion.PlayerControlsAutoHideMs) }
   var previewTick by remember { mutableIntStateOf(0) }
   // UIUX-01：首次进入精选的 3 秒轻提示（控件层亮起后由信息层内的 hint 接管）。
   var firstEntryHintVisible by remember { mutableStateOf(true) }
@@ -348,15 +349,20 @@ private fun FeaturedInlineFeed(
   // 「信息页已调出」= 暂停中或菜单键常驻；自动亮起的那 4 秒不算，此时上下键仍是切条。
   val infoPinned = menuOpen || playerPaused
 
-  fun showControls(stickyMenu: Boolean = false) {
+  fun showControls(stickyMenu: Boolean = false, shortAuto: Boolean = false) {
     controlsVisible = true
     controlsShownAtMs = SystemClock.elapsedRealtime()
+    controlsHideDelayMs = when {
+      stickyMenu -> BiliMotion.FeaturedMenuAutoHideMs
+      shortAuto -> BiliMotion.FeaturedControlsAutoHideMs
+      else -> BiliMotion.PlayerControlsAutoHideMs
+    }
     if (stickyMenu) {
       menuOpen = true
     }
     controlsTick += 1
     if (DiagControlLogs) {
-      Log.i(DiagControlLogTag, "show sticky=$stickyMenu t=${SystemClock.elapsedRealtime()} ms")
+      Log.i(DiagControlLogTag, "show sticky=$stickyMenu short=$shortAuto delay=$controlsHideDelayMs t=${SystemClock.elapsedRealtime()} ms")
     }
   }
 
@@ -544,19 +550,26 @@ private fun FeaturedInlineFeed(
     }
   }
 
-  // 控件自动隐藏：4000ms（BiliMotion.PlayerControlsAutoHideMs）；菜单钉住或拖进度时不隐藏。
-  // vc151：暂停时也不隐藏——主人要求「暂停 = 调出信息页」，此时按下键要能进控件行。
-  LaunchedEffect(controlsVisible, menuOpen, previewPositionMs, controlsTick, playerPaused) {
-    if (!controlsVisible || menuOpen || previewPositionMs != null || tripleActions.menuVisible || playerPaused) {
+  // 控件自动隐藏：自动亮起 2s、普通交互 4s、菜单键 5s；面板打开、拖进度、
+  // 三连菜单或暂停时不隐藏。
+  LaunchedEffect(controlsVisible, menuOpen, previewPositionMs, controlsTick, playerPaused, activePanel) {
+    if (
+      !controlsVisible ||
+        menuOpen ||
+        previewPositionMs != null ||
+        tripleActions.menuVisible ||
+        playerPaused ||
+        activePanel != PlayerPanel.None
+    ) {
       return@LaunchedEffect
     }
     if (DiagControlLogs) {
       Log.i(DiagControlLogTag, "timer start tick=$controlsTick t=${SystemClock.elapsedRealtime()} ms")
     }
-    val remainingMs = (controlsShownAtMs + BiliMotion.PlayerControlsAutoHideMs - SystemClock.elapsedRealtime())
-      .coerceIn(0L, BiliMotion.PlayerControlsAutoHideMs)
+    val remainingMs = (controlsShownAtMs + controlsHideDelayMs - SystemClock.elapsedRealtime())
+      .coerceIn(0L, controlsHideDelayMs)
     delay(remainingMs)
-    controlsVisible = false
+    hideControls()
     if (DiagControlLogs) {
       Log.i(DiagControlLogTag, "autohide t=${SystemClock.elapsedRealtime()} ms")
     }
@@ -590,17 +603,42 @@ private fun FeaturedInlineFeed(
   }
 
   // 壳层根节点的 Back 预览比页面更早触发，覆盖层要靠 FeaturedBackInterceptor 在壳层退出逻辑之前拦下来。
+  var lastBackAtMs by remember { mutableLongStateOf(0L) }
+  // B10：只有「第一次返回暂停并亮信息层」才武装退出，避免菜单/自动亮层按返回误退。
+  var exitBackArmed by remember { mutableStateOf(false) }
   SideEffect {
     backInterceptor?.handler = {
+      val now = SystemClock.elapsedRealtime()
       when {
+        sidebarRevealed -> false
         activePanel != PlayerPanel.None -> {
           activePanel = PlayerPanel.None
+          exitBackArmed = false
           showControls()
           true
         }
         tripleActions.menuVisible -> {
           tripleActions.closeMenu()
+          exitBackArmed = false
           showControls()
+          true
+        }
+        // B10：第一次返回暂停并亮信息层后，2 秒内第二次返回直接交给壳层回操作界面。
+        // 必须先于 controlsVisible 判断，否则第二次返回只会把信息层收起，永远退不出去。
+        exitBackArmed && now - lastBackAtMs <= BiliMotion.PlayerBackConfirmWindowMs -> false
+        // 已钉住的信息层（菜单键调出/已暂停）一次返回只关层；自动亮起的 2 秒层不算，
+        // 直接进入「暂停并武装退出」，保证从任意播放时刻都是两次返回离开。
+        controlsVisible && infoPinned -> {
+          exitBackArmed = false
+          hideControls()
+          true
+        }
+        // B10：播放界面第一次返回只暂停并亮信息层，2 秒内再按才退出到操作界面。
+        playerHandle.player != null -> {
+          runCatching { playerHandle.player?.pause() }
+          showControls()
+          lastBackAtMs = now
+          exitBackArmed = true
           true
         }
         else -> false
@@ -608,12 +646,38 @@ private fun FeaturedInlineFeed(
     }
   }
 
-  // 兜底：手势返回 / 无覆盖层时维持精选页原有返回语义（侧栏展开先收侧栏）。
+  // 兜底：无覆盖层时两次返回才离开精选（B10）。壳层根节点会先处理普通返回，
+  // 这里保留一份页面内状态，保证手势返回/预测性返回同样不会单次误退。
   BackHandler {
-    if (sidebarRevealed) {
-      onCollapseSidebar()
-    } else {
-      backToSidebar()
+    val now = SystemClock.elapsedRealtime()
+    when {
+      sidebarRevealed -> onCollapseSidebar()
+      activePanel != PlayerPanel.None -> {
+        activePanel = PlayerPanel.None
+        exitBackArmed = false
+        showControls()
+      }
+      tripleActions.menuVisible -> {
+        tripleActions.closeMenu()
+        exitBackArmed = false
+        showControls()
+      }
+      // B10：暂停后 2 秒内第二次返回 → 回操作界面；先于 controlsVisible 判断。
+      exitBackArmed && now - lastBackAtMs <= BiliMotion.PlayerBackConfirmWindowMs -> {
+        exitBackArmed = false
+        lastBackAtMs = 0L
+        backToSidebar()
+      }
+      controlsVisible && infoPinned -> {
+        exitBackArmed = false
+        hideControls()
+      }
+      else -> {
+        lastBackAtMs = now
+        exitBackArmed = true
+        runCatching { playerHandle.player?.pause() }
+        showControls()
+      }
     }
   }
 
@@ -910,7 +974,7 @@ private fun FeaturedInlineFeed(
           onAutoNext = { moveBy(1) },
           onStateText = { text -> stateText = text },
           // 首帧即亮出标题信息层，之后交给 4s 自动隐藏；菜单键可钉住重看。
-          onVideoStarted = { showControls() },
+          onVideoStarted = { showControls(shortAuto = true) },
           qualityOverrideId = sessionQualityId,
         )
 

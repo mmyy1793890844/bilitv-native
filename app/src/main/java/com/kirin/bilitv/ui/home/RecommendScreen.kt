@@ -105,15 +105,30 @@ internal fun RecommendScreen(
     ?: selectedSectionKey
   val selectedSection = sections.firstOrNull { section -> section.key == selectedSectionKey } ?: sections.first()
   val activeSection = sections.firstOrNull { section -> section.key == activeSectionKey } ?: selectedSection
-  val selectedSectionFocusRequester = remember { FocusRequester() }
   val state = viewState.sectionStates[activeSection.key] ?: RecommendState.Loading
+  // 每个分区只保留一个 FocusRequester。旧实现给选中标签额外挂了一个
+  // selectedSectionFocusRequester，切板块时同一个标签会短暂出现两个请求目标，
+  // 是首页偶发双焦点/焦点丢失的来源之一。
+  val tabFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+  fun tabRequesterFor(section: HomeSection): FocusRequester =
+    tabFocusRequesters.getOrPut(section.key) { FocusRequester() }
   // vc144：顶部栏按「下」那一下会被顶部栏自己消费掉（只把焦点送进内容区），
   // 直播页是单容器焦点模型、没有可遍历的网格，所以这里额外记一个 tick 让页面自己往下切一块。
   var liveEnterDownTick by remember { mutableIntStateOf(0) }
+  // 分区还在加载时先不把焦点掷向一个尚未挂载的网格；等 Success 后补发一次。
+  var pendingContentFocus by remember { mutableStateOf(false) }
 
   fun resetFocusAndSelectSection(section: HomeSection, forceRefresh: Boolean) {
+    pendingContentFocus = false
     focusState.reset()
     viewModel.selectSection(section = section, forceRefresh = forceRefresh)
+  }
+
+  LaunchedEffect(activeSection.key, state, pendingContentFocus) {
+    if (pendingContentFocus && state is RecommendState.Success) {
+      pendingContentFocus = false
+      runCatching { firstItemFocusRequester.requestFocus() }
+    }
   }
 
   LaunchedEffect(enabledHomeSections) {
@@ -135,15 +150,27 @@ internal fun RecommendScreen(
       autoConfirmOnFocus = autoConfirmOnFocus,
       shouldAutoRefreshOnFocus = autoRefreshOnSwitch,
       isSectionLoaded = { section -> section.key in viewState.loadedSectionKeys },
-      selectedSectionFocusRequester = selectedSectionFocusRequester,
+      tabFocusRequester = ::tabRequesterFor,
       onMoveLeftToNav = onMoveLeftToNav,
       onDirectionDown = {
-        val focused = runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
         if (activeSection.isLive) {
           liveEnterDownTick += 1
           true
+        } else if (activeSection.isPgcModule) {
+          runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
         } else {
-          focused
+          // 加载态不要向尚未挂载的网格 requestFocus：请求会失败，焦点框就消失。
+          // 先把按键消费掉，等 Success 后由 LaunchedEffect 补发。
+          when (state) {
+            is RecommendState.Success -> {
+              pendingContentFocus = false
+              runCatching { firstItemFocusRequester.requestFocus() }.isSuccess
+            }
+            else -> {
+              pendingContentFocus = true
+              true
+            }
+          }
         }
       },
       onSectionSelected = { section ->
@@ -158,6 +185,7 @@ internal fun RecommendScreen(
         val liveActiveKey = viewModel.viewState.value.activeSectionKey
         if (section.key != liveActiveKey) {
           // 只有真的换分区才清空网格焦点，焦点在同一标签内停留/回到当前标签时不动内容区焦点。
+          pendingContentFocus = false
           focusState.reset()
         }
         viewModel.selectSection(
@@ -178,7 +206,7 @@ internal fun RecommendScreen(
           onMoveLeftToNav = onMoveLeftToNav,
           onRoomSelected = onLiveRoomSelected,
           onBackToHeader = {
-            runCatching { selectedSectionFocusRequester.requestFocus() }
+            runCatching { tabRequesterFor(selectedSection).requestFocus() }
           },
           enterDownTick = liveEnterDownTick,
           onEnterDownHandled = { liveEnterDownTick = 0 },
@@ -195,7 +223,7 @@ internal fun RecommendScreen(
           onInitialFocusRequested = onInitialFocusRequested,
           onMoveLeftToNav = onMoveLeftToNav,
           onBackToHeader = {
-            runCatching { selectedSectionFocusRequester.requestFocus() }.isSuccess
+            runCatching { tabRequesterFor(selectedSection).requestFocus() }.isSuccess
           },
           onVideoSelected = onVideoSelected,
           backInterceptor = backInterceptor,
@@ -218,7 +246,9 @@ internal fun RecommendScreen(
           RecommendGrid(
             videos = currentState.videos,
             firstItemFocusRequester = firstItemFocusRequester,
-            selectedSectionFocusRequester = selectedSectionFocusRequester,
+            onMoveUpToHeader = {
+              runCatching { tabRequesterFor(selectedSection).requestFocus() }.isSuccess
+            },
             restoredFocusIndex = restoredFocusIndex,
             restoreFocusRequestKey = restoreFocusRequestKey,
             onRestoreFocusHandled = onRestoreFocusHandled,
@@ -252,7 +282,7 @@ private fun RecommendHeader(
   autoConfirmOnFocus: Boolean,
   shouldAutoRefreshOnFocus: Boolean,
   isSectionLoaded: (HomeSection) -> Boolean,
-  selectedSectionFocusRequester: FocusRequester,
+  tabFocusRequester: (HomeSection) -> FocusRequester,
   onMoveLeftToNav: () -> Boolean,
   onDirectionDown: () -> Boolean,
   onSectionSelected: (HomeSection) -> Unit,
@@ -268,14 +298,11 @@ private fun RecommendHeader(
   var focusedTabIndex by remember(sections) {
     mutableIntStateOf(sections.indexOf(selectedSection).coerceAtLeast(0))
   }
-  val tabFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-  fun requesterFor(section: HomeSection): FocusRequester =
-    tabFocusRequesters.getOrPut(section.key) { FocusRequester() }
 
   fun focusTabAt(index: Int): Boolean {
     val target = sections.getOrNull(index) ?: return false
     focusedTabIndex = index
-    val requested = runCatching { requesterFor(target).requestFocus() }.isSuccess
+    val requested = runCatching { tabFocusRequester(target).requestFocus() }.isSuccess
     // 焦点请求失败时仍要让选中态跟随，避免再次出现「按了键但没反应」。
     if (!requested) onSectionFocused(target)
     return true
@@ -334,14 +361,7 @@ private fun RecommendHeader(
           section = section,
           selected = section == selectedSection,
           modifier = Modifier
-            .focusRequester(requesterFor(section))
-            .then(
-              if (section == selectedSection) {
-                Modifier.focusRequester(selectedSectionFocusRequester)
-              } else {
-                Modifier
-              }
-            ),
+            .focusRequester(tabFocusRequester(section)),
           onClick = {
             onSectionSelected(section)
           },
@@ -373,24 +393,10 @@ private fun HomeSectionTab(
     focused -> homeColors.textPrimary
     else -> homeColors.textSecondary
   }
-  val borderWidth = if (performancePolicy.motionEnabled) {
-    animateDpAsState(
-      targetValue = if (focused) BiliFocus.BorderWidth else BiliFocus.RestingBorderWidth,
-      animationSpec = androidx.compose.animation.core.tween(BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
-      label = "homeSectionBorderWidth",
-    ).value
-  } else {
-    if (focused) BiliFocus.BorderWidth else BiliFocus.RestingBorderWidth
-  }
-  val borderColor = if (performancePolicy.motionEnabled) {
-    animateColorAsState(
-      targetValue = targetBorderColor,
-      animationSpec = androidx.compose.animation.core.tween(BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
-      label = "homeSectionBorder",
-    ).value
-  } else {
-    targetBorderColor
-  }
+  val borderWidth = if (focused) BiliFocus.BorderWidth else BiliFocus.RestingBorderWidth
+  // 焦点边框不做颜色/宽度插值：上一张卡的边框还没淡出、下一张卡已经亮起，
+  // 弱机上会同时看到两个“焦点框”。文字颜色仍保留过渡，不影响焦点唯一性。
+  val borderColor = targetBorderColor
   val textColor = if (performancePolicy.motionEnabled) {
     animateColorAsState(
       targetValue = targetTextColor,
@@ -461,7 +467,7 @@ private fun HomeSectionTab(
 private fun RecommendGrid(
   videos: List<VideoSummary>,
   firstItemFocusRequester: FocusRequester,
-  selectedSectionFocusRequester: FocusRequester,
+  onMoveUpToHeader: () -> Boolean,
   restoredFocusIndex: Int,
   restoreFocusRequestKey: Int,
   onRestoreFocusHandled: (Int) -> Unit,
@@ -485,11 +491,7 @@ private fun RecommendGrid(
     onLoadMore = onLoadMore,
     onRefresh = onRefresh,
     onMoveLeftToNav = onMoveLeftToNav,
-    onMoveUpFromFirstRow = {
-      runCatching {
-        selectedSectionFocusRequester.requestFocus()
-      }.isSuccess
-    },
+    onMoveUpFromFirstRow = onMoveUpToHeader,
     topPadding = BiliSizing.HomeVideoGridTopPadding + BiliSizing.HomeVideoGridTopBleed,
     topBleed = BiliSizing.HomeVideoGridTopBleed,
     onVideoSelected = onVideoSelected,

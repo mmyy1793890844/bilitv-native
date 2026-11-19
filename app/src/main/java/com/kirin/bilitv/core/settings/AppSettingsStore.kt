@@ -29,6 +29,7 @@ class AppSettingsStore(private val context: Context) {
 
   /** 预热：把持久化设置读一次塞进内存快照，供首帧直接用（不阻塞首屏渲染）。 */
   suspend fun warmUp() {
+    migrateChineseVariantIfNeeded()
     cachedSnapshot.set(settings.first())
   }
 
@@ -39,7 +40,23 @@ class AppSettingsStore(private val context: Context) {
    */
   fun snapshotBlocking(): AppSettings =
     cachedSnapshot.get()
-      ?: kotlinx.coroutines.runBlocking { settings.first() }.also { cachedSnapshot.set(it) }
+      ?: kotlinx.coroutines.runBlocking {
+        migrateChineseVariantIfNeeded()
+        settings.first()
+      }.also { cachedSnapshot.set(it) }
+
+  /**
+   * B3/B9：旧版本可能保留了“繁体”语言设置，导致界面资源仍走 zh-rTW/rHK。
+   * 只做一次迁移，把已有安装切回简体；迁移标记落盘后，用户以后主动选择繁体仍有效。
+   */
+  private suspend fun migrateChineseVariantIfNeeded() {
+    context.biliDataStore.edit { preferences ->
+      if (preferences[Keys.ChineseVariantMigrated] != true) {
+        preferences[Keys.ChineseTextVariant] = ChineseTextVariant.Simplified.key
+        preferences[Keys.ChineseVariantMigrated] = true
+      }
+    }
+  }
 
   val settings: Flow<AppSettings> = context.biliDataStore.data.map { preferences ->
     // vc143：顶部栏固定 5 项，直播来自旧版本从未持久化过的 key，这里强制补上，
@@ -217,6 +234,7 @@ class AppSettingsStore(private val context: Context) {
     val VisualPerformanceMode = stringPreferencesKey("visual_performance_mode")
     val HomeThemeVariant = stringPreferencesKey("home_theme_variant")
     val ChineseTextVariant = stringPreferencesKey("chinese_text_variant")
+    val ChineseVariantMigrated = booleanPreferencesKey("chinese_variant_migrated_v57")
     val PlaybackQualityPreference = stringPreferencesKey("playback_quality_preference")
     val PlaybackCodecPreference = stringPreferencesKey("playback_codec_preference")
     val SeekPreviewSpritesEnabled = booleanPreferencesKey("seek_preview_sprites_enabled")

@@ -74,12 +74,36 @@ class LiveDanmakuClient(
   private var closedByCaller = false
   private var attempts = 0
   private var lastOpenAtMs = 0L
+  private var hosts: List<String> = emptyList()
+  private var hostIndex = 0
+  private var currentHost = ""
 
-  fun connect(host: String, port: Int, plainPort: Int, token: String, roomId: Long, uid: Long = 0L) {
+  fun connect(
+    hosts: List<String>,
+    port: Int,
+    plainPort: Int,
+    token: String,
+    roomId: Long,
+    uid: Long = 0L,
+  ) {
     closedByCaller = false
     attempts = 0
+    hostIndex = 0
+    this.hosts = hosts.filter { it.isNotBlank() }.distinct()
+    if (this.hosts.isEmpty()) {
+      giveUp(reason = "blank_host")
+      return
+    }
     onStateChanged(LiveDanmakuState.Connecting)
-    open(host = host, port = port, plainPort = plainPort, token = token, roomId = roomId, uid = uid, usePlain = false)
+    open(
+      host = this.hosts[0],
+      port = port,
+      plainPort = plainPort,
+      token = token,
+      roomId = roomId,
+      uid = uid,
+      usePlain = false,
+    )
   }
 
   fun disconnect() {
@@ -95,6 +119,7 @@ class LiveDanmakuClient(
       giveUp(reason = "blank_host")
       return
     }
+    currentHost = host
     val url = if (usePlain) "ws://$host:$plainPort/sub" else if (port == DefaultWssPort) "wss://$host/sub" else "wss://$host:$port/sub"
     if (DiagDanmakuLogs) {
       Log.i(DiagDanmakuLogTag, "connect url=$url room=$roomId tokenLen=${token.length} attempt=$attempts")
@@ -174,6 +199,29 @@ class LiveDanmakuClient(
       return
     }
     if (attempts >= MaxAttempts) {
+      // B4：getDanmuInfo 会下发一组弹幕节点，旧实现只用第一台；某台节点
+      // 101 后立即断开时整场就再也没有弹幕。这里先换节点，全部试完才放弃。
+      if (hostIndex < hosts.lastIndex) {
+        hostIndex += 1
+        attempts = 0
+        val nextHost = hosts[hostIndex]
+        onStateChanged(LiveDanmakuState.Connecting)
+        scope.launch {
+          delay(RetryBackoffMs.first())
+          if (!closedByCaller) {
+            open(
+              host = nextHost,
+              port = port,
+              plainPort = plainPort,
+              token = token,
+              roomId = roomId,
+              uid = uid,
+              usePlain = false,
+            )
+          }
+        }
+        return
+      }
       giveUp(reason = reason)
       return
     }
@@ -183,7 +231,7 @@ class LiveDanmakuClient(
       delay(delayMs)
       if (!closedByCaller) {
         // vc144：TLS 通道被服务端 101 后秒断时，退避重试改用明文 ws 端口再试一次。
-        open(host = host, port = port, plainPort = plainPort, token = token, roomId = roomId, uid = uid, usePlain = true)
+        open(host = currentHost, port = port, plainPort = plainPort, token = token, roomId = roomId, uid = uid, usePlain = true)
       }
     }
   }

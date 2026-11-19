@@ -68,6 +68,7 @@ import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.pgc.PgcCardItem
 import com.kirin.bilitv.core.pgc.PgcRowType
 import com.kirin.bilitv.core.pgc.pgcRows
+import com.kirin.bilitv.ui.i18n.convertChineseText
 import com.kirin.bilitv.ui.theme.BiliFocus
 import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
@@ -133,7 +134,9 @@ internal fun PgcSectionScreen(
   // vc149 问题A：每行的「把选中卡滚进可视区」任务单独持有，后一次取消前一次，
   // 避免纵向移动和「换列/换行」两条路径同时 animateScrollToItem 打架。
   val rowRevealJobs = remember(section.key) { mutableMapOf<PgcRowType, Job>() }
-  val pageScroll = rememberScrollState()
+  // 每个板块独立保存自己的分页位置；旧实现不按 section.key 重置，
+  // 切到另一个板块时会复用上一板块的 ScrollState，出现跨板块位置残留。
+  val pageScroll = remember(section.key) { androidx.compose.foundation.ScrollState(0) }
   val rowTops = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
   val rowHeights = remember(section.key) { mutableMapOf<PgcRowType, Float>() }
   var viewportHeightPx by remember { mutableIntStateOf(0) }
@@ -468,6 +471,9 @@ private fun PgcPosterCard(
 ) {
   val context = LocalContext.current
   val shape = RoundedCornerShape(BiliRadius.Card)
+  val displayTitle = convertChineseText(item.title)
+  val displayBadge = convertChineseText(item.badge)
+  val displayMeta = convertChineseText(item.meta)
   Box(
     modifier = Modifier
       .width(width)
@@ -494,7 +500,7 @@ private fun PgcPosterCard(
               .crossfade(false)
               .build(),
             imageLoader = context.imageLoader,
-            contentDescription = item.title,
+            contentDescription = displayTitle,
             contentScale = ContentScale.Crop,
             modifier = Modifier
               .fillMaxSize()
@@ -502,9 +508,9 @@ private fun PgcPosterCard(
           )
         }
 
-        if (item.badge.isNotBlank()) {
+        if (displayBadge.isNotBlank()) {
           Text(
-            text = item.badge,
+            text = displayBadge,
             color = Color.White,
             fontSize = 11.sp,
             modifier = Modifier
@@ -522,7 +528,7 @@ private fun PgcPosterCard(
       Spacer(modifier = Modifier.height(6.dp))
 
       Text(
-        text = item.title,
+        text = displayTitle,
         color = textPrimary,
         fontSize = 14.sp,
         lineHeight = 19.sp,
@@ -531,9 +537,9 @@ private fun PgcPosterCard(
         overflow = TextOverflow.Ellipsis,
       )
 
-      if (item.meta.isNotBlank()) {
+      if (displayMeta.isNotBlank()) {
         Text(
-          text = item.meta,
+          text = displayMeta,
           color = textSecondary,
           fontSize = 12.sp,
           maxLines = 1,
