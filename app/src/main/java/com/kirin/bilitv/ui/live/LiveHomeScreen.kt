@@ -80,9 +80,6 @@ private const val LiveCardCoverWidthPx = 320
 private const val LiveCardCoverHeightPx = 180
 private const val MaxRoomIdLength = 12
 private const val CoverAspect = 9f / 16f
-// TODO(vc144 收尾删除)：本轮验证用的临时诊断日志。
-private const val DiagLiveHomeLogs = false
-private const val DiagLiveHomeTag = "LiveHomeDiag"
 
 /**
  * 顶部栏「直播」页：三块竖排 —— 关注主播 / 推荐主播 / 分区。
@@ -232,12 +229,6 @@ internal fun LiveHomeScreen(
       else -> areaListState
     }
     ensureVisible(listState, indexOf(target))
-    if (DiagLiveHomeLogs) {
-      android.util.Log.i(
-        DiagLiveHomeTag,
-        "moveBlock dir=$direction from=${selectedBlock - direction} target=$target tops=${blockTops.joinToString(",")} heights=${blockHeights.joinToString(",")} counts=${cellCount(0)},${cellCount(1)},${cellCount(2)} cur=${pageScrollState.value} max=${pageScrollState.maxValue} vp=$viewportHeightPx focused=$pageFocused",
-      )
-    }
     // vc148 问题A：等一帧让「详情收起 / 块高度变化」先落到布局，再按新测得的块位置滚动；
     // 原来同步 scroll 用的是上一帧的 blockTops/blockHeights，详情态切换时会算出 0 位移。
     scope.launch {
@@ -416,9 +407,6 @@ internal fun LiveHomeScreen(
         } else if (keypadVisible) {
           handleKeypadKey(event.key)
         } else {
-          if (DiagLiveHomeLogs) {
-            android.util.Log.i(DiagLiveHomeTag, "key=${event.key} block=$selectedBlock tick=$enterDownTick")
-          }
           handlePageKey(event.key)
         }
       }

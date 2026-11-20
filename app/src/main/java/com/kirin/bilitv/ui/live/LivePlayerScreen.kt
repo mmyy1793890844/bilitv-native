@@ -102,7 +102,6 @@ fun LivePlayerScreen(
   roomId: Long,
   requestedQn: Int,
   onExit: () -> Unit,
-  diagTextureView: Boolean = false,
 ) {
   val context = LocalContext.current
   val appContainer = (context.applicationContext as BiliTvApplication).appContainer
@@ -521,33 +520,22 @@ fun LivePlayerScreen(
       .focusRequester(focusRequester)
       .focusable(),
   ) {
-    if (diagTextureView) {
-      // 仅取证用：screencap 抓不到 SurfaceView 视频平面（F3 已确认），临时走 TextureView 交叉验证
-      // 真出画。交付路径默认 SurfaceView，本开关只能由 adb 显式 extra 打开。
-      AndroidView(
-        factory = { viewContext -> android.view.TextureView(viewContext) },
-        update = { view -> player.setVideoTextureView(view) },
-        onRelease = { player.clearVideoTextureView(it) },
-        modifier = Modifier.fillMaxSize(),
-      )
-    } else {
-      AndroidView(
-        factory = { viewContext ->
-          PlayerView(viewContext).apply {
-            useController = false
-            keepScreenOn = true
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            setShutterBackgroundColor(Color.BLACK)
-            this.player = player
-          }
-        },
-        update = { view ->
-          view.keepScreenOn = true
-          view.player = player
-        },
-        modifier = Modifier.fillMaxSize(),
-      )
-    }
+    AndroidView(
+      factory = { viewContext ->
+        PlayerView(viewContext).apply {
+          useController = false
+          keepScreenOn = true
+          resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+          setShutterBackgroundColor(Color.BLACK)
+          this.player = player
+        }
+      },
+      update = { view ->
+        view.keepScreenOn = true
+        view.player = player
+      },
+      modifier = Modifier.fillMaxSize(),
+    )
 
     Column(
       modifier = Modifier

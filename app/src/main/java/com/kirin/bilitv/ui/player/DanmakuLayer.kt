@@ -208,11 +208,6 @@ private fun DanmakuView.applyDanmakuConfig(config: DanmakuConfigKey) {
   val lineMarginPx = metrics.lineMarginPx
   val lineCount = metrics.lineCount
   val fixedLineCount = metrics.fixedLineCount
-  Log.i(
-    DanmakuAreaLogTag,
-    "area_config area=${settings.area} viewportHeightPx=${viewportHeightPx.roundToInt()} " +
-      "availableHeightPx=${metrics.availableHeightPx.roundToInt()} lineCount=$lineCount fixedLineCount=$fixedLineCount",
-  )
   val baseMoveTimeMs = ((13 - settings.speed.coerceIn(3, 7)) * 1000L).coerceIn(6000L, 10000L)
   val effectivePlaybackSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
 
@@ -258,4 +253,3 @@ private val DanmakuMode.layerType: Int
 
 private const val StandardMaxDanmakuEntries = 5000
 private const val LowSpecMaxDanmakuEntries = 1200
-private const val DanmakuAreaLogTag = "KirinTV:Danmaku"

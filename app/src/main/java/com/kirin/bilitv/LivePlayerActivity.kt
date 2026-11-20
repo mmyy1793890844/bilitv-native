@@ -13,12 +13,8 @@ import com.kirin.bilitv.ui.live.LivePlayerScreen
 import com.kirin.bilitv.ui.theme.BiliTvTheme
 
 /**
- * S2 最小直播入口：独立 Activity，不碰侧栏结构、不碰精选页、不碰点播播放层。
- * 取证拉起方式：
- *   adb shell am start -n com.kirin.bilitv/.LivePlayerActivity \
- *     --es live_room_id 7734200 --ei live_qn 250
- * 默认房间固定在 [LiveDefaults.FixedRoomId]，默认档位 [LiveDefaults.Qn]（监工拍板 250）。
- * qn 只做诊断覆盖用，交付默认值不变。
+ * 直播播放入口：独立 Activity，不碰侧栏结构、不碰精选页、不碰点播播放层。
+ * 前台入口由直播列表显式 Intent 拉起，房间号与 qn 均来自 Intent extra。
  */
 class LivePlayerActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,7 +28,6 @@ class LivePlayerActivity : ComponentActivity() {
     }
     val roomId = intent.getStringExtra(LiveDefaults.ExtraRoomId)?.toLongOrNull()
       ?: LiveDefaults.FixedRoomId
-    val diagTexture = intent.getBooleanExtra(LiveDefaults.ExtraDiagTexture, false)
     val qn = if (intent.hasExtra(LiveDefaults.ExtraQn)) {
       intent.getIntExtra(LiveDefaults.ExtraQn, LiveDefaults.Qn)
     } else {
@@ -43,7 +38,6 @@ class LivePlayerActivity : ComponentActivity() {
         LivePlayerScreen(
           roomId = roomId,
           requestedQn = qn,
-          diagTextureView = diagTexture,
           onExit = { finish() },
         )
       }

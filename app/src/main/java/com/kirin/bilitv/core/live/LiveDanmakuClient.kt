@@ -23,8 +23,6 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 private const val LogTag = LiveRepository.LogTag
-private const val DiagDanmakuLogs = false
-private const val DiagDanmakuLogTag = "LiveDanmakuDiag"
 
 /** 弹幕连接的三态：连上、正在连、已放弃（UI 据此把「弹幕」置灰）。 */
 enum class LiveDanmakuState {
@@ -91,9 +89,6 @@ class LiveDanmakuClient(
     .dns(object : okhttp3.Dns {
       override fun lookup(hostname: String): List<java.net.InetAddress> {
         val all = okhttp3.Dns.SYSTEM.lookup(hostname)
-        if (DiagDanmakuLogs) {
-          Log.i(DiagDanmakuLogTag, "dns host=$hostname addrs=${all.joinToString(",") { it.hostAddress.orEmpty() }}")
-        }
         val v4 = all.filter { address -> address is java.net.Inet4Address }
         return if (v4.isNotEmpty()) v4 else all
       }
@@ -152,16 +147,12 @@ class LiveDanmakuClient(
   private fun open(target: LiveDanmakuTarget, port: Int, plainPort: Int, token: String, roomId: Long, uid: Long): Unit = synchronized(stateLock) {
     if (closedByCaller) return
     val ticket = generation.next() // Every socket, not only every room, gets its own generation.
-    var openedAtMs = 0L
     val url = if (target.usePlain) {
       "ws://${target.host}:$plainPort/sub"
     } else if (port == DefaultWssPort) {
       "wss://${target.host}/sub"
     } else {
       "wss://${target.host}:$port/sub"
-    }
-    if (DiagDanmakuLogs) {
-      Log.i(DiagDanmakuLogTag, "connect url=$url room=$roomId tokenLen=${token.length} attempt=$attempts")
     }
     val request = Request.Builder()
       .url(url)
@@ -180,7 +171,6 @@ class LiveDanmakuClient(
             webSocket.close(NormalCloseCode, "stale")
             return
           }
-          openedAtMs = System.currentTimeMillis()
           val authFrame = pack(op = OpAuth, body = authBody(roomId, uid, token))
           webSocket.send(authFrame.toByteString())
           webSocket.send(pack(op = OpHeartbeat, body = "{}").toByteString())
@@ -215,14 +205,6 @@ class LiveDanmakuClient(
           localHeartbeat?.cancel()
           synchronized(stateLock) {
             if (heartbeatJob === localHeartbeat) heartbeatJob = null
-          }
-          if (DiagDanmakuLogs) {
-            Log.e(
-              DiagDanmakuLogTag,
-              "failed cls=${throwable.javaClass.name} msg=${throwable.message} code=${response?.code} " +
-                "sinceOpenMs=${if (openedAtMs > 0L) System.currentTimeMillis() - openedAtMs else -1} " +
-                "attempt=$attempts",
-            )
           }
           Log.e(LogTag, "danmaku_failed msg=${throwable.message} code=${response?.code} generation=$ticket")
           retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, throwable.javaClass.simpleName)
@@ -316,9 +298,6 @@ class LiveDanmakuClient(
       }
       if (operation == OpAuthReply) {
         val ok = body.decodeToString().contains("\"code\":0")
-        if (DiagDanmakuLogs) {
-          Log.i(DiagDanmakuLogTag, "auth_reply ok=$ok body=${body.decodeToString().take(AuthReplyLogLimit)}")
-        }
         Log.i(LogTag, "danmaku_auth_reply ok=$ok body=${body.decodeToString().take(AuthReplyLogLimit)}")
         if (ok) {
           emitState(ticket, LiveDanmakuState.Connected)
