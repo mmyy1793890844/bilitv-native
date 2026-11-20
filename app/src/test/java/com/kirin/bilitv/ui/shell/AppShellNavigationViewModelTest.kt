@@ -11,12 +11,11 @@ class AppShellNavigationViewModelTest {
     val state = AppShellNavigationViewModel().state.value
 
     assertEquals(AppDestination.Recommend, state.selectedDestination)
-    assertEquals(setOf(AppDestination.Recommend), state.visitedDestinations)
     assertFalse(state.accountSelected)
   }
 
   @Test
-  fun selectingDestinationClosesAccountAndTracksVisit() {
+  fun selectingDestinationClosesAccount() {
     val viewModel = AppShellNavigationViewModel()
     viewModel.selectAccount()
 
@@ -24,7 +23,6 @@ class AppShellNavigationViewModelTest {
 
     val state = viewModel.state.value
     assertEquals(AppDestination.Search, state.selectedDestination)
-    assertTrue(AppDestination.Search in state.visitedDestinations)
     assertFalse(state.accountSelected)
   }
 
@@ -56,14 +54,24 @@ class AppShellNavigationViewModelTest {
     assertFalse(
       shouldAutoConfirmDestinationOnFocus(
         autoConfirmOnFocus = false,
-        destinationVisited = false,
+        startupFocusPending = true,
+      ),
+    )
+    assertFalse(
+      shouldAutoConfirmDestinationOnFocus(
+        autoConfirmOnFocus = true,
         startupFocusPending = true,
       ),
     )
     assertTrue(
       shouldAutoConfirmDestinationOnFocus(
+        autoConfirmOnFocus = true,
+        startupFocusPending = false,
+      ),
+    )
+    assertFalse(
+      shouldAutoConfirmDestinationOnFocus(
         autoConfirmOnFocus = false,
-        destinationVisited = false,
         startupFocusPending = false,
       ),
     )
