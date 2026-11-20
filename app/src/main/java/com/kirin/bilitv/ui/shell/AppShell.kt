@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
@@ -144,10 +143,6 @@ import okhttp3.OkHttpClient
 private const val PlaybackFocusRestoreRetryCount = 8
 private const val ExitConfirmWindowMs = 3_000L
 // P0：精选页连续返回第 3 次（间隔 <2s）直接退出应用。
-
-// F5：精选页侧栏自动收起。日志只在测量包打开（最终包 false），不产生常驻开销。
-private const val DiagSidebarLogTag = "FeaturedSidebarDiag"
-private const val DiagSidebarLogs = false
 
 private fun isConstrainedTvUiDevice(context: android.content.Context): Boolean {
   return DeviceCapabilityProfile.isConstrainedTvUi(context)
@@ -386,9 +381,6 @@ fun BiliTvApp(
     featuredSidebarRevealed = false
     featuredSidebarFocusPending = false
     featuredSidebarShownAtMs = 0L
-    if (DiagSidebarLogs) {
-      Log.i(DiagSidebarLogTag, "dismiss t=${SystemClock.elapsedRealtime()} ms")
-    }
     featuredContentFocusKey += 1
   }
 
@@ -399,9 +391,6 @@ fun BiliTvApp(
     }
     featuredSidebarShownAtMs = SystemClock.elapsedRealtime()
     featuredSidebarTick += 1
-    if (DiagSidebarLogs) {
-      Log.i(DiagSidebarLogTag, "reset shownAt=$featuredSidebarShownAtMs tick=$featuredSidebarTick")
-    }
   }
 
   fun moveIntoDestination(destination: AppDestination): Boolean {
@@ -440,9 +429,6 @@ fun BiliTvApp(
       featuredSidebarTick += 1
       featuredSidebarRevealed = true
       featuredSidebarFocusPending = true
-      if (DiagSidebarLogs) {
-        Log.i(DiagSidebarLogTag, "reveal shownAt=$featuredSidebarShownAtMs")
-      }
       return true
     }
     val requester = if (accountSelected && !userSession.isLoggedIn) {
@@ -517,13 +503,7 @@ fun BiliTvApp(
     }
     val remainingMs = (featuredSidebarShownAtMs + BiliMotion.PlayerControlsAutoHideMs - SystemClock.elapsedRealtime())
       .coerceIn(0L, BiliMotion.PlayerControlsAutoHideMs)
-    if (DiagSidebarLogs) {
-      Log.i(DiagSidebarLogTag, "timer start shownAt=$featuredSidebarShownAtMs remaining=$remainingMs t=${SystemClock.elapsedRealtime()} ms")
-    }
     delay(remainingMs)
-    if (DiagSidebarLogs) {
-      Log.i(DiagSidebarLogTag, "autohide t=${SystemClock.elapsedRealtime()} ms")
-    }
     dismissFeaturedSidebar()
   }
 
