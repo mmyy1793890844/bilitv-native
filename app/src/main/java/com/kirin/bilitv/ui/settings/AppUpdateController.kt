@@ -69,6 +69,8 @@ class AppUpdateController(private val context: Context) {
     private set
   var remoteSizeBytes by mutableLongStateOf(0L)
     private set
+  var sourceReport by mutableStateOf("")
+    private set
 
   val isBusy: Boolean
     get() = stage == AppUpdateStage.Checking ||
@@ -87,10 +89,12 @@ class AppUpdateController(private val context: Context) {
   fun check(scope: CoroutineScope) {
     if (isBusy) return
     error = null
+    sourceReport = ""
     stage = AppUpdateStage.Checking
     job = scope.launch {
       try {
         val latest = withContext(Dispatchers.IO) { source.latest() }
+        sourceReport = source.sourceReport
         if (!latest.newerThan(currentVersionCode, android.os.Build.VERSION.SDK_INT)) {
           pendingUpdate = null
           stage = if (latest.versionCode > currentVersionCode) {
@@ -130,6 +134,7 @@ class AppUpdateController(private val context: Context) {
           progress = percent
         }
         worker.join()
+        sourceReport = source.sourceReport
         stage = AppUpdateStage.Ready
       } catch (throwable: Throwable) {
         fail(throwable)
@@ -180,6 +185,7 @@ class AppUpdateController(private val context: Context) {
   }
 
   private fun fail(throwable: Throwable) {
+    sourceReport = source.sourceReport
     error = (throwable as? UpdateException)?.kind
       ?: if (throwable is IOException) UpdateError.Network else UpdateError.Metadata
     stage = AppUpdateStage.Error

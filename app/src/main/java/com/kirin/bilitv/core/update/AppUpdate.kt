@@ -29,14 +29,9 @@ data class AppUpdate(
   fun newerThan(installedVersionCode: Long, sdk: Int): Boolean =
     versionCode > installedVersionCode && minSdk <= sdk
 
-  val downloadUrl: String
-    get() = "$RELEASES/download/$tag/$fileName"
+  fun downloadUrl(endpoint: UpdateEndpoint): String = endpoint.apkUrl(tag, fileName)
 
   companion object {
-    /** 更新源仓库：公开仓库，只托管 APK + update.json。 */
-    const val REPOSITORY = "mmyy1793890844/bilitv-native"
-    const val RELEASES = "https://github.com/$REPOSITORY/releases"
-    const val MANIFEST_URL = "$RELEASES/latest/download/update.json"
     const val PACKAGE_NAME = "com.kirin.bilitv"
     const val MAX_APK_BYTES = 128L * 1024 * 1024
     private const val MAX_NOTES_CHARS = 1500

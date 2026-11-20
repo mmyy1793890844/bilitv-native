@@ -5,5 +5,7 @@
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">chat.bilibili.com</domain>
+        <!-- 内建更新 NAS 主源固定局域网 HTTP 地址；其余更新域仍强制 HTTPS。 -->
+        <domain includeSubdomains="false">192.0.2.10</domain>
     </domain-config>
 </network-security-config>

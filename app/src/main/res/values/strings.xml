@@ -358,7 +358,7 @@
   <string name="pgc_open_failed">剧集解析失败，请重试</string>
   <!-- BT-UPDATE-01 内建自动更新（GitHub Release 更新源） -->
   <string name="settings_update_title">检查更新</string>
-  <string name="settings_update_description">从 GitHub 更新源检查新版本，下载并校验通过后直接覆盖安装，登录与设置都会保留。</string>
+  <string name="settings_update_description">从 NAS 主源、国内加速、GitHub 备份三级更新源检查新版本，下载并校验通过后直接覆盖安装，登录与设置都会保留。</string>
   <string name="settings_update_row_value">v%1$s</string>
   <string name="settings_update_check">检查更新</string>
   <string name="settings_update_retry">重试</string>
@@ -382,7 +382,7 @@
   <string name="settings_update_error_package">新版包名、版本或签名不匹配，已阻止安装</string>
   <string name="settings_update_error_installer">无法拉起系统安装器，请稍后重试或改用 U 盘安装</string>
   <string name="settings_update_notes">更新说明</string>
-  <string name="settings_update_hint">更新包来自 GitHub Release，会先校验 SHA-256 与安装包签名，校验不通过绝不安装。</string>
+  <string name="settings_update_hint">更新顺序：NAS 主源 → 国内加速 → GitHub 备份；每个源独立短超时，失败原因会显示在上方。安装前先校验 SHA-256 与安装包签名，校验不通过绝不安装。</string>
   <string name="settings_update_short_checking">检查中</string>
   <string name="settings_update_short_downloading">下载中</string>
   <string name="settings_update_short_validating">校验中</string>

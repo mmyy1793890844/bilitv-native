@@ -5,38 +5,35 @@ import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLException
 
 interface AppUpdateSource : java.io.Closeable {
+  val sourceReport: String
   fun latest(): AppUpdate
   fun download(update: AppUpdate, file: File, progress: (Int) -> Unit)
   fun cancel()
 }
 
 /**
- * 只允许公开 HTTPS 发布域；国内直连 GitHub 常被限速，先按顺序走加速前缀，最后回源站。
- * 两个加速前缀都是实测可用的（2026-11-18 在家宽下各自 ~50KB/s，源站 ~24KB/s），
- * 任何一个挂掉都能自动落到下一个，最后才是 github.com 直连。
+ * 更新链路固定为 NAS 局域网主源 → 国内加速 → GitHub 原站。
+ * 每次只给单个源较短超时，失败原因按源记录，界面直接展示，不会静默吞掉。
  */
-internal object UpdateDownloadSources {
-  val MIRRORS = listOf("https://ghfast.top/", "https://gh-proxy.com/")
-
-  fun urls(origin: String): List<String> = MIRRORS.map { it + origin } + origin
-
-  val hosts = setOf(
-    "ghfast.top",
-    "gh-proxy.com",
-    "github.com",
-    "release-assets.githubusercontent.com",
-    "objects.githubusercontent.com",
-  )
-}
-
-class AppUpdateRepository internal constructor(private val http: OkHttpClient) : AppUpdateSource {
+class AppUpdateRepository internal constructor(
+  private val http: OkHttpClient,
+  private val endpoints: List<UpdateEndpoint> = UpdateEndpoints.all,
+) : AppUpdateSource {
   constructor() : this(defaultClient())
+
+  @Volatile
+  override var sourceReport: String = ""
+    private set
 
   private val cancellationExecutor = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "bilitv-update-cancel").apply { isDaemon = true }
@@ -51,34 +48,40 @@ class AppUpdateRepository internal constructor(private val http: OkHttpClient) :
       .header("Cache-Control", "no-cache")
       .build()
 
-  private fun <T> fromSources(origin: String, seconds: Long, action: (okhttp3.Response) -> T): T {
+  private fun <T> fromSources(
+    sources: List<UpdateEndpoint>,
+    seconds: Long,
+    urlOf: (UpdateEndpoint) -> String,
+    action: (okhttp3.Response) -> T,
+  ): T {
     val ticket = generation.get()
     var failure: IOException? = null
-    for (url in UpdateDownloadSources.urls(origin)) {
+    val attempts = mutableListOf<String>()
+    for (source in sources) {
       if (Thread.currentThread().isInterrupted || generation.get() != ticket) {
         throw UpdateException(UpdateError.Network, "更新已取消")
       }
-      val call = http.newCall(request(url))
+      val call = http.newCall(request(urlOf(source)))
       call.timeout().timeout(seconds, TimeUnit.SECONDS)
       activeCalls.add(call)
       try {
-        return call.execute().use { response ->
+        val result = call.execute().use { response ->
           if (generation.get() != ticket || Thread.currentThread().isInterrupted) {
             throw UpdateException(UpdateError.Network, "更新已取消")
           }
           if (!response.isSuccessful) {
-            throw UpdateException(UpdateError.Http, "更新源返回 ${response.code}")
+            throw UpdateException(UpdateError.Http, "HTTP ${response.code}")
           }
           action(response)
         }
+        attempts += "${source.label}：成功"
+        sourceReport = attempts.joinToString(" · ")
+        return result
       } catch (error: IOException) {
         if (generation.get() != ticket || Thread.currentThread().isInterrupted) throw error
-        // 校验类失败是终局结论：换源站再下一遍只会白等，且不能因此放宽校验。
-        if (error is UpdateException && error.kind != UpdateError.Network && error.kind != UpdateError.Http) {
-          throw error
-        }
-        // 镜像挂了就换源站；两个都挂时把最后一次失败抛给界面。
         failure = error
+        attempts += "${source.label}：${sourceFailure(error)}"
+        sourceReport = attempts.joinToString(" · ")
       } finally {
         activeCalls.remove(call)
       }
@@ -86,7 +89,11 @@ class AppUpdateRepository internal constructor(private val http: OkHttpClient) :
     throw failure ?: UpdateException(UpdateError.Network, "更新源不可用")
   }
 
-  override fun latest(): AppUpdate = fromSources(AppUpdate.MANIFEST_URL, MANIFEST_TIMEOUT_SECONDS) { response ->
+  override fun latest(): AppUpdate = fromSources(
+    sources = endpoints,
+    seconds = MANIFEST_TIMEOUT_SECONDS,
+    urlOf = UpdateEndpoint::manifestUrl,
+  ) { response ->
     val body = response.body ?: throw UpdateException(UpdateError.Http, "更新信息为空")
     val bytes = body.byteStream().use { input ->
       val out = ByteArrayOutputStream()
@@ -113,10 +120,15 @@ class AppUpdateRepository internal constructor(private val http: OkHttpClient) :
     // 上次已完整下载且校验通过就直接复用，避免重复消耗流量。
     if (UpdateFiles.verify(file, update)) {
       progress(100)
+      sourceReport = "本地缓存：SHA-256 已通过"
       return
     }
     file.delete()
-    fromSources(update.downloadUrl, DOWNLOAD_TIMEOUT_SECONDS) { response ->
+    fromSources(
+      sources = endpoints,
+      seconds = DOWNLOAD_TIMEOUT_SECONDS,
+      urlOf = { update.downloadUrl(it) },
+    ) { response ->
       val body = response.body ?: throw UpdateException(UpdateError.Http, "安装包为空")
       val length = body.contentLength()
       if (length >= 0 && length != update.size) {
@@ -125,6 +137,7 @@ class AppUpdateRepository internal constructor(private val http: OkHttpClient) :
       progress(0)
       body.byteStream().use { input -> UpdateFiles.receive(input, file, update, progress) }
     }
+    sourceReport = "$sourceReport（SHA-256 已通过）"
   }
 
   override fun cancel() {
@@ -142,20 +155,40 @@ class AppUpdateRepository internal constructor(private val http: OkHttpClient) :
     http.dispatcher.executorService.shutdown()
   }
 
-  companion object {
-    private const val MANIFEST_TIMEOUT_SECONDS = 15L
-    // 家宽直连 GitHub 实测只有 25KB/s 上下，6MB 的包要跑四五分钟；给足 20 分钟并且靠 readTimeout 兜底卡死。
-    private const val DOWNLOAD_TIMEOUT_SECONDS = 1200L
+  private companion object {
+    private const val MANIFEST_TIMEOUT_SECONDS = 5L
+    // 每个源独立限时 5 分钟，失败立即换下一个源；不再沿用单源 20 分钟的等待。
+    private const val DOWNLOAD_TIMEOUT_SECONDS = 300L
     private const val MAX_MANIFEST_BYTES = 64 * 1024
 
-    private fun defaultClient(): OkHttpClient =
+    fun sourceFailure(error: IOException): String {
+      if (error is UpdateException) {
+        return when (error.kind) {
+          UpdateError.Http -> error.message ?: "HTTP 错误"
+          UpdateError.Metadata -> "更新信息格式错误"
+          UpdateError.Checksum -> "SHA-256 不通过"
+          UpdateError.Package -> "安装包不合格"
+          UpdateError.Installer -> "安装器失败"
+          UpdateError.Network -> "网络不可用"
+        }
+      }
+      if (error is SocketTimeoutException) return "超时"
+      if (error is UnknownHostException) return "域名解析失败"
+      if (error is ConnectException) return "连接失败"
+      if (error is SSLException) return "TLS 失败"
+      val cause = generateSequence<Throwable>(error) { it.cause }.toList()
+      if (cause.any { it is SocketTimeoutException }) return "超时"
+      return "网络中断"
+    }
+
+    fun defaultClient(): OkHttpClient =
       OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
           val url = chain.request().url
           // 重定向目标同样要过白名单，避免发布页被换到任意主机。
-          if (url.scheme != "https" || url.host !in UpdateDownloadSources.hosts) {
+          if (!UpdateEndpoints.isAllowed(url)) {
             throw UpdateException(UpdateError.Http, "更新下载地址不受支持")
           }
           chain.proceed(chain.request())

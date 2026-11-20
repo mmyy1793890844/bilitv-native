@@ -99,6 +99,15 @@ internal fun AppUpdateDialog(
           fontWeight = FontWeight.Bold,
         )
 
+        if (controller.sourceReport.isNotBlank()) {
+          Text(
+            text = controller.sourceReport,
+            color = homeColors.textTertiary,
+            fontSize = BiliTypography.CardMeta,
+            maxLines = 3,
+          )
+        }
+
         if (stage == AppUpdateStage.Downloading || stage == AppUpdateStage.Ready) {
           UpdateProgressBar(
             fraction = if (stage == AppUpdateStage.Ready) 1f else controller.progress / 100f,
