@@ -102,8 +102,8 @@ if ($Mode -eq "Adb") {
     if ($logText -notmatch [regex]::Escape($packageName)) {
         Fail 24 "INSTALLER_LOG_PACKAGE_MISSING"
     }
-    $commit = [regex]::Match($logText, "PackageInstallerSession.{0,200}(Commit|commit)")
-    $success = [regex]::Match($logText, "PackageManager.{0,200}(Success|success|install.*completed)")
+    $commit = [regex]::Match($logText, "PackageInstallerSession.{0,200}(Commit|commit|Marking session.{0,80}as applied)")
+    $success = [regex]::Match($logText, "PackageManager.{0,200}(Success|success|install.*completed)|PACKAGE_REPLACED")
     $failure = [regex]::Match($logText, "INSTALL_FAILED|Install failed|PackageInstallerSession.{0,200}(abandon|Abandon)")
     Write-Output "INSTALLER_COMMIT_EVIDENCE=$($commit.Success)"
     Write-Output "INSTALLER_SUCCESS_EVIDENCE=$($success.Success)"
