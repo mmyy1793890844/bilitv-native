@@ -1,7 +1,6 @@
 package com.kirin.bilitv.ui.featured
 
 import android.os.SystemClock
-import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -367,9 +366,6 @@ private fun FeaturedInlineFeed(
       menuOpen = true
     }
     controlsTick += 1
-    if (DiagControlLogs) {
-      Log.i(DiagControlLogTag, "show sticky=$stickyMenu short=$shortAuto delay=$controlsHideDelayMs t=${SystemClock.elapsedRealtime()} ms")
-    }
   }
 
   fun showExitConfirmToast() {
@@ -391,9 +387,6 @@ private fun FeaturedInlineFeed(
     activePanel = PlayerPanel.None
     // vc151：信息层收起即把焦点还给视频区，下次亮起不会残留在控件行上。
     focusArea = FeaturedFocusArea.Video
-    if (DiagControlLogs) {
-      Log.i(DiagControlLogTag, "hide t=${SystemClock.elapsedRealtime()} ms")
-    }
   }
 
   // 长按在信息层隐藏时也能触发，菜单一出现就把信息层亮出来，避免「有菜单没遮挡层」。
@@ -424,12 +417,6 @@ private fun FeaturedInlineFeed(
     previewPositionMs = next
     previewTick += 1
     controlsVisible = true
-    if (DiagControlLogs) {
-      Log.i(
-        DiagControlLogTag,
-        "seekPreview delta=$deltaMs from=$base to=$next t=${SystemClock.elapsedRealtime()} ms",
-      )
-    }
   }
 
   fun togglePlayPause() {
@@ -439,12 +426,6 @@ private fun FeaturedInlineFeed(
       player.pause()
     } else {
       player.play()
-    }
-    if (DiagControlLogs) {
-      Log.i(
-        DiagControlLogTag,
-        "toggle request=${if (wasPlaying) "pause" else "play"} wasPlaying=$wasPlaying t=${SystemClock.elapsedRealtime()} ms",
-      )
     }
   }
 
@@ -556,9 +537,6 @@ private fun FeaturedInlineFeed(
       focusState.focusedVideoKey = videos[target].bvid
       // 切条解除菜单钉住；信息层交给新片首帧回调重新亮起（不在这里隐藏，避免旧片信息残留两套时序）。
       menuOpen = false
-      if (DiagControlLogs) {
-        Log.i(DiagControlLogTag, "switch delta=$delta from=$currentIndex to=$target t=${SystemClock.elapsedRealtime()} ms")
-      }
     }
     if (delta > 0 && target >= videos.lastIndex - FeaturedLoadMoreFocusThreshold && !endReached) {
       onLoadMore()
@@ -578,16 +556,10 @@ private fun FeaturedInlineFeed(
     ) {
       return@LaunchedEffect
     }
-    if (DiagControlLogs) {
-      Log.i(DiagControlLogTag, "timer start tick=$controlsTick t=${SystemClock.elapsedRealtime()} ms")
-    }
     val remainingMs = (controlsShownAtMs + controlsHideDelayMs - SystemClock.elapsedRealtime())
       .coerceIn(0L, controlsHideDelayMs)
     delay(remainingMs)
     hideControls()
-    if (DiagControlLogs) {
-      Log.i(DiagControlLogTag, "autohide t=${SystemClock.elapsedRealtime()} ms")
-    }
   }
 
   // 拖动后 1200ms 自动提交（BiliMotion.PlayerSeekPreviewAutoCommitMs）。
@@ -816,14 +788,6 @@ private fun FeaturedInlineFeed(
             }
             else -> true
           }
-        }
-        if (DiagControlLogs && (event.key == Key.DirectionUp || event.key == Key.DirectionDown)) {
-          // 注入时刻用系统 KeyEvent.eventTime（设备时钟域），用来量「按键→切条生效」的真实延迟。
-          Log.i(
-            DiagControlLogTag,
-            "keyDown key=${event.key} eventTime=${event.nativeKeyEvent.eventTime} " +
-              "now=${SystemClock.elapsedRealtime()} ms",
-          )
         }
         when (event.key) {
           Key.Menu -> {
@@ -1293,10 +1257,3 @@ private const val FeaturedDefaultAspect = 16f / 9f
 private const val FeaturedAspectTolerance = 0.02f
 /** vc151：倍速档位的浮点比较容差（1.0x/1.25x 这类值不能被 0.01 的误差判成不同档）。 */
 private const val SpeedMatchTolerance = 0.001f
-
-/**
- * 控件层时间戳诊断：只在 logcat 打 show/hide 时间，用于核对 4000ms 自动隐藏与 Menu 钉住，
- * 不改任何可见行为；排查完可置 false。
- */
-private const val DiagControlLogs = false
-private const val DiagControlLogTag = "FeaturedControlsDiag"

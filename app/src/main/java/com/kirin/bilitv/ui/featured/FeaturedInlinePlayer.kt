@@ -1,9 +1,6 @@
 package com.kirin.bilitv.ui.featured
 
-import android.os.SystemClock
-import android.util.Log
 import android.view.SurfaceView
-import android.view.TextureView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -99,8 +96,6 @@ internal fun FeaturedInlinePlayer(
   var pendingManualNext by remember { mutableStateOf(false) }
   /** 已装载的 bvid：用来区分「换片」（进度归零）和「只换清晰度」（保留进度）。 */
   var loadedBvid by remember { mutableStateOf("") }
-  // 诊断：起播耗时（prepare → 首帧）。仅 logcat，无可见行为。
-  var lastPrepareAtMs by remember { mutableLongStateOf(0L) }
   val latestAutoNext by rememberUpdatedState(onAutoNext)
   val latestCidResolved by rememberUpdatedState(onCidResolved)
   // 首帧回调：首进 / Loop 重播 / 自动切条 / 从设置返回同 bvid 都靠它触发信息层，不依赖 bvid 变化。
@@ -144,29 +139,10 @@ internal fun FeaturedInlinePlayer(
   DisposableEffect(player, completionBehavior) {
     val listener = object : Player.Listener {
       override fun onRenderedFirstFrame() {
-        if (DiagPlayerLogs) {
-          val now = SystemClock.elapsedRealtime()
-          Log.i(
-            DiagPlayerLogTag,
-            "firstFrame t=$now ms sincePrepare=${now - lastPrepareAtMs} ms",
-          )
-        }
         latestVideoStarted()
       }
 
-      override fun onIsPlayingChanged(playing: Boolean) {
-        if (DiagPlayerLogs) {
-          Log.i(DiagPlayerLogTag, "isPlaying=$playing t=${SystemClock.elapsedRealtime()} ms")
-        }
-      }
-
       override fun onPlaybackStateChanged(playbackState: Int) {
-        if (DiagPlayerLogs) {
-          Log.i(
-            DiagPlayerLogTag,
-            "state=$playbackState t=${SystemClock.elapsedRealtime()} ms",
-          )
-        }
         if (playbackState != Player.STATE_ENDED) {
           return
         }
@@ -247,10 +223,6 @@ internal fun FeaturedInlinePlayer(
     if (resumePositionMs > 0L) {
       player.seekTo(resumePositionMs)
     }
-    lastPrepareAtMs = SystemClock.elapsedRealtime()
-    if (DiagPlayerLogs) {
-      Log.i(DiagPlayerLogTag, "prepare bvid=${video.bvid} q=${info.selectedQuality.description} t=$lastPrepareAtMs ms")
-    }
     player.prepare()
     player.play()
     handle.infoState.value = info
@@ -263,11 +235,7 @@ internal fun FeaturedInlinePlayer(
   Box(modifier = Modifier.fillMaxSize()) {
     AndroidView(
       factory = { viewContext ->
-        if (DiagUseTextureView) {
-          TextureView(viewContext).also { view -> player.setVideoTextureView(view) }
-        } else {
-          SurfaceView(viewContext).also { view -> player.setVideoSurfaceView(view) }
-        }
+        SurfaceView(viewContext).also { view -> player.setVideoSurfaceView(view) }
       },
       modifier = Modifier.fillMaxSize(),
     )
@@ -279,16 +247,6 @@ private const val InlineMissingCidMessage = "无法解析该视频 cid"
 
 /** 位置轮询间隔：与全屏播放器的进度刷新节拍一致（BiliMotion.PlayerProgressUpdateMs）。 */
 private const val PlayerProgressPollMs = 500L
-
-/** 临时诊断开关：仅用于截图取证（screencap 抓不到 SurfaceView 硬件层）。产品默认 false。 */
-private const val DiagUseTextureView = false
-
-/**
- * 播放链路诊断日志（F4 取证用）：起播耗时 / 状态机 / isPlaying 翻转。
- * 只进 logcat，不画 HUD、不改播放行为；交付包置 false。
- */
-private const val DiagPlayerLogs = false
-private const val DiagPlayerLogTag = "FeaturedPlayerDiag"
 
 private fun VideoSummary.toInlinePlaybackRequest(cid: Long): PlaybackRequest {
   return PlaybackRequest(
