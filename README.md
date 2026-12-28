@@ -1,5 +1,7 @@
 # bilitv-native
 
+> 源码托管：本仓库 `source` 分支（v1.3.33 起，对应标签 `v1.3.33`）；`main` 分支只保留更新源说明。
+
 BiliTV Native（`com.kirin.bilitv`）的内建更新源。只托管发布产物，不放源码。
 
 ## 更新协议
