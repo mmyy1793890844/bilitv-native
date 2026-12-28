@@ -1,6 +1,7 @@
 package com.kirin.bilitv.core.live
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
@@ -154,7 +155,7 @@ class LiveDanmakuClient(
         }
       }
     }.onFailure { error ->
-      Log.w(LogTag, "danmaku_doh_failed host=$hostname msg=${error.message}")
+      BiliLog.w(LogTag, "danmaku_doh_failed host=$hostname msg=${error.message}")
     }.getOrDefault(emptyList())
   }
 
@@ -217,7 +218,7 @@ class LiveDanmakuClient(
 
   private fun emitState(ticket: Long, state: LiveDanmakuState) {
     if (!isCurrent(ticket)) return
-    Log.i(LogTag, "danmaku_state state=$state generation=$ticket")
+    BiliLog.i(LogTag, "danmaku_state state=$state generation=$ticket")
     onStateChanged(state)
   }
 
@@ -279,7 +280,7 @@ class LiveDanmakuClient(
               newHeartbeat.cancel()
             }
           }
-          Log.i(
+          BiliLog.i(
             LogTag,
             "danmaku_open room=$roomId generation=$ticket hostIndex=${target.hostIndex} " +
               "protocol=${if (target.usePlain) "ws" else "wss"}",
@@ -296,7 +297,7 @@ class LiveDanmakuClient(
           synchronized(stateLock) {
             if (heartbeatJob === localHeartbeat) heartbeatJob = null
           }
-          Log.e(LogTag, "danmaku_failed msg=${throwable.message} code=${response?.code} generation=$ticket")
+          BiliLog.e(LogTag, "danmaku_failed msg=${throwable.message} code=${response?.code} generation=$ticket")
           retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, cookie, throwable.javaClass.simpleName)
         }
 
@@ -306,7 +307,7 @@ class LiveDanmakuClient(
           synchronized(stateLock) {
             if (heartbeatJob === localHeartbeat) heartbeatJob = null
           }
-          Log.i(LogTag, "danmaku_closed code=$code reason=$reason generation=$ticket")
+          BiliLog.i(LogTag, "danmaku_closed code=$code reason=$reason generation=$ticket")
           // A server-side close, including 1000, is terminal for this socket and must not leave UI Connected.
           retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, cookie, "close_$code")
         }
@@ -334,7 +335,7 @@ class LiveDanmakuClient(
     }
     val sameHost = next.hostIndex == failedTarget.hostIndex
     val delayMs = if (sameHost) ProtocolRetryBackoffMs else NodeRetryBackoffMs
-    Log.i(
+    BiliLog.i(
       LogTag,
       "danmaku_retry generation=$ticket hostIndex=${next.hostIndex} " +
         "protocol=${if (next.usePlain) "ws" else "wss"} delayMs=$delayMs attempt=$attempts",
@@ -355,8 +356,8 @@ class LiveDanmakuClient(
     heartbeatJob = null
     socket?.cancel()
     socket = null
-    Log.e(LogTag, "danmaku_unavailable reason=$reason attempts=$attempts generation=$ticket")
-    Log.i(LogTag, "danmaku_state state=${LiveDanmakuState.Unavailable} generation=$ticket")
+    BiliLog.e(LogTag, "danmaku_unavailable reason=$reason attempts=$attempts generation=$ticket")
+    BiliLog.i(LogTag, "danmaku_state state=${LiveDanmakuState.Unavailable} generation=$ticket")
     onStateChanged(LiveDanmakuState.Unavailable)
     // FIX-LIVE-DANMAKU：上游偶发 EOF 后原来永久置灰，用户只能手动关开；改成自动退避重连。
     scheduleAutoReconnect()
@@ -370,7 +371,7 @@ class LiveDanmakuClient(
     val attempt = reconnectAttempts
     reconnectAttempts += 1
     val delayMs = minOf(AutoReconnectMaxMs, AutoReconnectBaseMs * (1L shl minOf(attempt, 3)))
-    Log.i(LogTag, "danmaku_auto_reconnect delayMs=$delayMs attempt=${attempt + 1}")
+    BiliLog.i(LogTag, "danmaku_auto_reconnect delayMs=$delayMs attempt=${attempt + 1}")
     autoReconnectJob = scope.launch {
       delay(delayMs)
       if (!closedByCaller) {
@@ -410,7 +411,7 @@ class LiveDanmakuClient(
       offset += total
       // 诊断用：只打前若干帧，避免刷屏。定位「已连接但收不到消息」时看这行就知道有没有帧回来。
       if (frameLogBudget.getAndIncrement() < FrameLogLimit) {
-        Log.i(
+        BiliLog.i(
           LogTag,
           "danmaku_frame total=$total header=$headerLength proto=$protocol op=$operation len=${body.size}",
         )
@@ -424,7 +425,7 @@ class LiveDanmakuClient(
       }
       if (operation == OpAuthReply) {
         val ok = body.decodeToString().contains("\"code\":0")
-        Log.i(LogTag, "danmaku_auth_reply ok=$ok body=${body.decodeToString().take(AuthReplyLogLimit)}")
+        BiliLog.i(LogTag, "danmaku_auth_reply ok=$ok body=${body.decodeToString().take(AuthReplyLogLimit)}")
         if (ok) {
           emitState(ticket, LiveDanmakuState.Connected)
         }
@@ -436,7 +437,7 @@ class LiveDanmakuClient(
     val text = body.decodeToString()
     if (!text.contains("DANMU_MSG")) {
       if (bodyLogBudget.getAndIncrement() < BodyLogLimit) {
-        Log.i(LogTag, "danmaku_body_no_danmu len=${body.size} head=${text.take(BodyLogHead)}")
+        BiliLog.i(LogTag, "danmaku_body_no_danmu len=${body.size} head=${text.take(BodyLogHead)}")
       }
       return
     }
@@ -455,7 +456,7 @@ class LiveDanmakuClient(
     val cmds = ArrayList<String>()
     fun logSkip(reason: String, command: String, detail: String) {
       if (skipLogBudget.getAndIncrement() < SkipLogLimit) {
-        Log.i(LogTag, "danmaku_skip reason=$reason cmd=$command detail=${detail.take(SkipDetailLimit)}")
+        BiliLog.i(LogTag, "danmaku_skip reason=$reason cmd=$command detail=${detail.take(SkipDetailLimit)}")
       }
     }
     elements.forEach { element ->
@@ -503,7 +504,7 @@ class LiveDanmakuClient(
       )
     }
     if (bodyLogBudget.getAndIncrement() < BodyLogLimit) {
-      Log.i(
+      BiliLog.i(
         LogTag,
         "danmaku_body len=${body.size} objects=${elements.size} matched=$matched cmds=${cmds.joinToString("|")}",
       )
@@ -569,14 +570,14 @@ class LiveDanmakuClient(
       }
       inflater.end()
       output.toByteArray()
-    }.onFailure { error -> Log.e(LogTag, "danmaku_zlib_failed msg=${error.message}") }.getOrNull()
+    }.onFailure { error -> BiliLog.e(LogTag, "danmaku_zlib_failed msg=${error.message}") }.getOrNull()
   }
 
   /** protover=3 的包体是 brotli（org.brotli:dec 由 okhttp-brotli 传递进来）。 */
   private fun inflateBrotli(body: ByteArray): ByteArray? {
     return runCatching {
       org.brotli.dec.BrotliInputStream(body.inputStream()).use { stream -> stream.readBytes() }
-    }.onFailure { error -> Log.e(LogTag, "danmaku_brotli_failed msg=${error.message}") }.getOrNull()
+    }.onFailure { error -> BiliLog.e(LogTag, "danmaku_brotli_failed msg=${error.message}") }.getOrNull()
   }
 
   private fun readInt(bytes: ByteArray, offset: Int): Int {

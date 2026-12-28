@@ -1,5 +1,7 @@
 package com.kirin.bilitv.ui.player
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -10,7 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.util.Log
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
@@ -302,7 +303,7 @@ fun PlayerScreen(
       .setEnableDecoderFallback(true)
       .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
     val audioCapabilitiesForLog = AudioCapabilities.getCapabilities(context)
-    Log.i(
+    BiliLog.i(
       "BiliTVNative:Playback",
       "audio output capabilities=$audioCapabilitiesForLog " +
         "ac3Passthrough=${audioCapabilitiesForLog.supportsEncoding(C.ENCODING_AC3)} " +
@@ -426,9 +427,9 @@ fun PlayerScreen(
     if (wasPreEnd) {
       completionCanceledForEnd = true
       completionPromptFocusPrimary = true
-      Log.i(PlayerCompletionLogTag, "Pre-end completion prompt canceled by user")
+      BiliLog.i(PlayerCompletionLogTag, "Pre-end completion prompt canceled by user")
     } else {
-      Log.i(PlayerCompletionLogTag, "Post-end completion prompt canceled by user")
+      BiliLog.i(PlayerCompletionLogTag, "Post-end completion prompt canceled by user")
     }
   }
 
@@ -449,7 +450,7 @@ fun PlayerScreen(
     if (remainingMs > leadMs + 2_000L) {
       if (completionCanceledForEnd) {
         completionCanceledForEnd = false
-        Log.i(PlayerCompletionLogTag, "Pre-end completion prompt re-armed after seek back remainingMs=$remainingMs")
+        BiliLog.i(PlayerCompletionLogTag, "Pre-end completion prompt re-armed after seek back remainingMs=$remainingMs")
       }
       if (completionPrompt != null) completionPrompt = null
       return
@@ -480,7 +481,7 @@ fun PlayerScreen(
     val nextPrompt = target.copy(secondsRemaining = seconds)
     if (completionPrompt == null) {
       completionPromptFocusPrimary = true
-      Log.i(
+      BiliLog.i(
         PlayerCompletionLogTag,
         "Pre-end completion prompt shown kind=${nextPrompt.kind} title=${nextPrompt.title} remainingMs=$remainingMs seconds=$seconds",
       )
@@ -585,7 +586,7 @@ fun PlayerScreen(
     previewPositionMs = null
     activePanel = PlayerPanel.None
     if (seekLogCount++ < SeekLogLimit) {
-      android.util.Log.i(
+      BiliLog.i(
         SeekLogTag,
         "seek_direct mult=${step.multiplier} delta=${step.deltaMs} base=$basePosition target=$target",
       )
@@ -618,7 +619,7 @@ fun PlayerScreen(
     val signedDelta = if (deltaMs < 0L) -step.deltaMs else step.deltaMs
     val target = (basePosition + signedDelta).coerceIn(0L, maxDuration)
     if (seekLogCount++ < SeekLogLimit) {
-      android.util.Log.i(
+      BiliLog.i(
         SeekLogTag,
         "seek_preview mult=${step.multiplier} delta=${step.deltaMs} base=$basePosition target=$target",
       )
@@ -1026,7 +1027,7 @@ fun PlayerScreen(
     val wasPreEnd = !playerCompletionCoordinator.reported
     completionPrompt = null
     completionPromptFocusPrimary = true
-    Log.i(
+    BiliLog.i(
       PlayerCompletionLogTag,
       "Completion prompt activated kind=${prompt.kind} title=${prompt.title} preEnd=$wasPreEnd",
     )
@@ -1046,7 +1047,7 @@ fun PlayerScreen(
   suspend fun PlayerCompletionActionScope.awaitCompletionPrompt(prompt: PlayerCompletionPrompt) {
     val total = completionCountdownSeconds.coerceIn(5, 15)
     completionPromptFocusPrimary = true
-    Log.i(
+    BiliLog.i(
       PlayerCompletionLogTag,
       "Post-end completion prompt shown kind=${prompt.kind} title=${prompt.title} seconds=$total",
     )
@@ -1059,7 +1060,7 @@ fun PlayerScreen(
     val ready = completionPrompt ?: return
     if (ready.secondsRemaining > 0) return
     completionPrompt = null
-    Log.i(
+    BiliLog.i(
       PlayerCompletionLogTag,
       "Post-end completion prompt auto-activated kind=${ready.kind} title=${ready.title}",
     )
@@ -1184,7 +1185,7 @@ fun PlayerScreen(
     if (completionCanceledForEnd) {
       completionPrompt = null
       completionPromptFocusPrimary = true
-      Log.i(PlayerCompletionLogTag, "Playback completed with pre-end autoplay canceled; stay at end")
+      BiliLog.i(PlayerCompletionLogTag, "Playback completed with pre-end autoplay canceled; stay at end")
       showPlaybackCompletionToast(context.getString(R.string.player_completion_canceled))
       return
     }
@@ -1192,7 +1193,7 @@ fun PlayerScreen(
     if (target != null) {
       // 片尾前提示已经解析好目标：不等待，直接切到下一集/下一部（或回首页）。
       completionPrompt = null
-      Log.i(
+      BiliLog.i(
         PlayerCompletionLogTag,
         "Playback completed; auto-start pre-end target kind=${target.kind} title=${target.title}",
       )
@@ -1517,7 +1518,7 @@ fun PlayerScreen(
           .firstOrNull()
         val failedUri = sourceCause?.dataSpec?.uri
         val httpCode = (sourceCause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-        Log.e(
+        BiliLog.e(
           "BiliTVNative:Playback",
           "playback failed type=${error.errorCodeName}/${error.errorCode} cause=${error.cause?.javaClass?.name} host=${failedUri?.host} path=${failedUri?.path} http=$httpCode",
           error,
@@ -1529,7 +1530,7 @@ fun PlayerScreen(
         // 真机验证用：确认 4K/HDR/杜比视界/120fps 以及杜比 E-AC-3 / Hi-Res FLAC 真的被选中。
         val video = player.videoFormat
         val audio = player.audioFormat
-        Log.i(
+        BiliLog.i(
           "BiliTVNative:Playback",
           "tracks changed video=" +
             (video?.let { format ->
@@ -1699,7 +1700,7 @@ fun PlayerScreen(
           replay = true,
         )
         completionTarget = target
-        Log.i(
+        BiliLog.i(
           PlayerCompletionLogTag,
           "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
         )
@@ -1739,7 +1740,7 @@ fun PlayerScreen(
           replay = kind == PlayerCompletionKind.Replay,
         )
         completionTarget = target
-        Log.i(
+        BiliLog.i(
           PlayerCompletionLogTag,
           "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
         )
@@ -1758,7 +1759,7 @@ fun PlayerScreen(
             request = nextEpisode.request,
           )
           completionTarget = target
-          Log.i(
+          BiliLog.i(
             PlayerCompletionLogTag,
             "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
           )
@@ -1787,7 +1788,7 @@ fun PlayerScreen(
             clearMetadata = true,
           )
           completionTarget = target
-          Log.i(
+          BiliLog.i(
             PlayerCompletionLogTag,
             "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
           )
@@ -1798,12 +1799,12 @@ fun PlayerScreen(
             exitHome = true,
           )
           completionTarget = target
-          Log.i(
+          BiliLog.i(
             PlayerCompletionLogTag,
             "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
           )
         } else {
-          Log.i(PlayerCompletionLogTag, "No completion target resolved bvid=${displayRequest.bvid}")
+          BiliLog.i(PlayerCompletionLogTag, "No completion target resolved bvid=${displayRequest.bvid}")
         }
       }
       PlaybackAutoPlayMode.Stop -> Unit
@@ -1916,10 +1917,10 @@ fun PlayerScreen(
       playbackRepository.getDanmaku(cid)
     }
     result.onFailure { error ->
-      Log.w(PlayerDanmakuLogTag, "Failed to load danmaku cid=$cid", error)
+      BiliLog.w(PlayerDanmakuLogTag, "Failed to load danmaku cid=$cid", error)
     }
     danmakuEntries = result.getOrDefault(emptyList())
-    Log.i(PlayerDanmakuLogTag, "Loaded danmaku cid=$cid count=${danmakuEntries.size}")
+    BiliLog.i(PlayerDanmakuLogTag, "Loaded danmaku cid=$cid count=${danmakuEntries.size}")
   }
 
   LaunchedEffect(seekPreviewSpritesEnabled, displayRequest.bvid, displayRequest.cid) {
@@ -1960,10 +1961,20 @@ fun PlayerScreen(
     if (controlsVisible && playerState is PlayerScreenState.Ready) {
       runCatching { controlsFocusRequester.requestFocus() }
       if (!playbackPaused && !touchSeekActive) {
-        val remainingMs = (controlsShownAtMs + BiliMotion.PlayerControlsAutoHideMs - SystemClock.elapsedRealtime())
-          .coerceIn(0L, BiliMotion.PlayerControlsAutoHideMs)
+        val remainingMs = PlayerControlsAutoHidePolicy.remainingMs(
+          nowElapsedMs = SystemClock.elapsedRealtime(),
+          shownAtElapsedMs = controlsShownAtMs,
+          autoHideMs = BiliMotion.PlayerControlsAutoHideMs,
+        )
         delay(remainingMs)
-        if (activePanel == PlayerPanel.None && previewPositionMs == null && !playbackPaused && !touchSeekActive) {
+        if (
+          PlayerControlsAutoHidePolicy.canAutoHide(
+            activePanel = activePanel,
+            previewPositionMs = previewPositionMs,
+            playbackPaused = playbackPaused,
+            touchSeekActive = touchSeekActive,
+          )
+        ) {
           controlsVisible = false
         }
       }
@@ -2002,7 +2013,7 @@ fun PlayerScreen(
             Key.DirectionLeft,
             Key.DirectionRight -> {
               completionPromptFocusPrimary = !completionPromptFocusPrimary
-              Log.i(
+              BiliLog.i(
                 PlayerCompletionLogTag,
                 "Completion prompt focus moved to ${if (completionPromptFocusPrimary) "auto" else "cancel"}",
               )
@@ -2470,297 +2481,6 @@ fun PlayerScreen(
   }
 }
 
-private enum class PlayerCompletionKind {
-  NextEpisode,
-  NextVideo,
-  Replay,
-  Home,
-  LoopStart,
-}
-
-private data class PlayerCompletionPrompt(
-  val kind: PlayerCompletionKind = PlayerCompletionKind.NextVideo,
-  val title: String,
-  val request: PlaybackRequest? = null,
-  val clearMetadata: Boolean = false,
-  val exitHome: Boolean = false,
-  val replay: Boolean = false,
-  val secondsRemaining: Int = 0,
-)
-
-@Composable
-private fun PlayerCompletionCountdownOverlay(
-  prompt: PlayerCompletionPrompt,
-  primaryFocused: Boolean,
-  onCancel: () -> Unit,
-  onPlayNow: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val shape = RoundedCornerShape(20.dp)
-  val headerRes = when (prompt.kind) {
-    PlayerCompletionKind.NextEpisode -> R.string.player_completion_up_next_episode
-    PlayerCompletionKind.NextVideo -> R.string.player_completion_up_next_video
-    PlayerCompletionKind.Replay -> R.string.player_completion_replay_title
-    PlayerCompletionKind.Home -> R.string.player_completion_home_title
-    PlayerCompletionKind.LoopStart -> R.string.player_completion_loop_start_title
-  }
-  Column(
-    modifier = modifier
-      .width(400.dp)
-      .clip(shape)
-      .background(Color(0xF21A1A20))
-      .border(1.dp, Color(0x40FB7299), shape)
-      .padding(horizontal = 18.dp, vertical = 14.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Box(
-        modifier = Modifier
-          .size(7.dp)
-          .clip(RoundedCornerShape(50))
-          .background(BiliColors.BiliPink),
-      )
-      Spacer(Modifier.width(8.dp))
-      Text(
-        text = stringResource(headerRes),
-        color = BiliColors.BiliPink,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Bold,
-      )
-      Spacer(Modifier.weight(1f))
-      if (!prompt.exitHome) {
-        Text(
-          text = stringResource(R.string.player_completion_countdown_wait, prompt.secondsRemaining),
-          color = BiliColors.TextSecondary,
-          fontSize = 13.sp,
-        )
-      }
-    }
-    Text(
-      text = prompt.title,
-      color = BiliColors.TextPrimary,
-      fontSize = 18.sp,
-      fontWeight = FontWeight.Bold,
-      maxLines = 2,
-      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-    )
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.End,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      CompletionActionButton(
-        text = stringResource(R.string.player_completion_cancel),
-        primary = false,
-        focused = !primaryFocused,
-        onClick = onCancel,
-      )
-      Spacer(Modifier.width(10.dp))
-      CompletionActionButton(
-        text = stringResource(R.string.player_completion_auto_play),
-        primary = true,
-        focused = primaryFocused,
-        onClick = onPlayNow,
-      )
-    }
-  }
-}
-
-@Composable
-private fun CompletionActionButton(
-  text: String,
-  primary: Boolean,
-  focused: Boolean,
-  onClick: () -> Unit,
-) {
-  val shape = RoundedCornerShape(BiliRadius.Pill)
-  val background = when {
-    primary -> BiliColors.BiliPink
-    focused -> Color(0x33FFFFFF)
-    else -> Color(0x14FFFFFF)
-  }
-  val borderColor = when {
-    focused && primary -> BiliColors.TextPrimary
-    focused -> BiliColors.BiliPink
-    primary -> Color(0x66FFFFFF)
-    else -> Color(0x26FFFFFF)
-  }
-  val textColor = if (primary || focused) BiliColors.TextPrimary else BiliColors.TextSecondary
-  Box(
-    modifier = Modifier
-      .clip(shape)
-      .background(background)
-      .border(if (focused) 2.dp else 1.dp, borderColor, shape)
-      .clickable(onClick = onClick)
-      .padding(horizontal = 18.dp, vertical = 8.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = text,
-      color = textColor,
-      fontSize = 14.sp,
-      fontWeight = FontWeight.Bold,
-    )
-  }
-}
-
-@Composable
-private fun PlayerLoadingOverlay() {
-  Box(
-    modifier = Modifier.fillMaxSize(),
-    contentAlignment = Alignment.Center,
-  ) {
-    Column(
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(BiliSpacing.Lg),
-    ) {
-      CircularProgressIndicator(color = BiliColors.BiliPink)
-      Text(
-        text = stringResource(R.string.player_loading),
-        color = BiliColors.TextPrimary,
-        fontSize = BiliTypography.Body,
-      )
-    }
-  }
-}
-
-@Composable
-private fun PlayerFailedOverlay(
-  message: String,
-  touchMode: Boolean,
-  onRetry: () -> Unit,
-  onBack: () -> Unit,
-) {
-  Box(modifier = Modifier.fillMaxSize()) {
-    FeedStatusScreen(
-      message = message,
-      actionLabel = stringResource(R.string.action_retry),
-      onAction = onRetry,
-    )
-    if (touchMode) {
-      PlayerFailedBackButton(
-        onClick = onBack,
-        modifier = Modifier
-          .align(Alignment.TopStart)
-          .padding(
-            start = BiliSizing.PlayerTouchOverlayHorizontalPadding,
-            top = BiliSizing.PlayerTouchTopPadding,
-          ),
-      )
-    }
-  }
-}
-
-@Composable
-private fun PlayerFailedBackButton(
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val shape = RoundedCornerShape(BiliRadius.Pill)
-  Box(
-    modifier = modifier
-      .size(BiliSizing.PlayerTouchBackButtonSize)
-      .clip(shape)
-      .background(BiliColors.PlayerPanel.copy(alpha = BiliFocus.PlayerTouchChromeBalancedSurfaceAlpha), shape)
-      .border(
-        width = BiliFocus.RestingBorderWidth,
-        color = BiliColors.TextPrimary.copy(alpha = BiliFocus.PlayerTouchChromeBalancedBorderAlpha),
-        shape = shape,
-      )
-      .clickable(onClick = onClick),
-    contentAlignment = Alignment.Center,
-  ) {
-    Icon(
-      painter = painterResource(R.drawable.ic_player_chevron_left),
-      contentDescription = stringResource(R.string.player_control_back),
-      tint = BiliColors.TextPrimary,
-      modifier = Modifier.size(BiliSizing.PlayerTouchBackIconSize),
-    )
-  }
-}
-
-internal fun buildDashMediaItem(info: PlaybackInfo): MediaItem {
-  return MediaItem.Builder()
-    .setUri(buildDashManifest(info))
-    .setMimeType(MimeTypes.APPLICATION_MPD)
-    .build()
-}
-
-private fun buildDashManifest(info: PlaybackInfo): String {
-  // 2026-12-27：MPD 只放「实际选中的那一条」视频轨和音轨。
-  // 旧实现把同画质的 H.264/H.265/AV1 全塞进一个 AdaptationSet、把 AAC/杜比/FLAC 混在
-  // 同一个 mimeType=audio/mp4 的 AdaptationSet：ExoPlayer 会按带宽自行挑，可能绕过我们的
-  // 最高音质/首选编码，跨 codecs 混装也不符合 DASH 规范。
-  val videoTrack = info.selectedVideoTrack
-  val audioTrack = info.selectedAudioTrack
-  val videoRepresentations = listOfNotNull(videoTrack).joinToString(separator = "\n") { track ->
-    track.toRepresentation(adaptationSetId = "0", contentType = "video")
-  }
-  val audioRepresentations = listOfNotNull(audioTrack).joinToString(separator = "\n") { track ->
-    track.toRepresentation(adaptationSetId = "1", contentType = "audio")
-  }
-  val durationSeconds = (info.durationMs / 1000L).coerceAtLeast(1L)
-  val videoMimeType = videoTrack?.mimeType.orEmpty().ifBlank { "video/mp4" }
-  val audioMimeType = audioTrack?.mimeType.orEmpty().ifBlank { "audio/mp4" }
-  val audioSamplingRate = audioTrack?.audioSampleRate ?: 0
-  val audioSamplingRateAttr = if (audioSamplingRate > 0) """ audioSamplingRate="$audioSamplingRate"""" else ""
-  val audioChannelConfiguration = audioTrack?.audioChannelCount?.takeIf { channels -> channels > 0 }?.let { channels ->
-    """<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="$channels" />"""
-  }.orEmpty()
-  return """
-    <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT${durationSeconds}S" minBufferTime="PT1.5S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
-      <Period duration="PT${durationSeconds}S">
-        <AdaptationSet id="0" contentType="video" mimeType="$videoMimeType" segmentAlignment="true">
-          $videoRepresentations
-        </AdaptationSet>
-        <AdaptationSet id="1" contentType="audio" mimeType="$audioMimeType" segmentAlignment="true"$audioSamplingRateAttr>
-          $audioChannelConfiguration
-          $audioRepresentations
-        </AdaptationSet>
-      </Period>
-    </MPD>
-  """.trimIndent()
-    .toByteArray(Charsets.UTF_8)
-    .let { bytes -> "data:application/dash+xml;base64,${android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)}" }
-}
-
-private fun PlaybackTrack.toRepresentation(adaptationSetId: String, contentType: String): String {
-  val escapedUrl = baseUrl.escapeXml()
-  val dimensions = if (contentType == "video") {
-    """ width="$width" height="$height""""
-  } else {
-    ""
-  }
-  val frameRateAttr = if (contentType == "video" && frameRate > 0.0) {
-    String.format(Locale.US, " frameRate=\"%.3f\"", frameRate)
-  } else {
-    ""
-  }
-  val sampleRateAttr = if (contentType == "audio" && audioSampleRate > 0) {
-    """ audioSamplingRate="$audioSampleRate""""
-  } else {
-    ""
-  }
-  return """
-    <Representation id="${adaptationSetId}_$id" bandwidth="$bandwidth" codecs="${codecs.escapeXml()}"$dimensions$frameRateAttr$sampleRateAttr>
-      <BaseURL>$escapedUrl</BaseURL>
-      <SegmentBase indexRange="${segmentBase.indexRange.escapeXml()}">
-        <Initialization range="${segmentBase.initializationRange.escapeXml()}" />
-      </SegmentBase>
-    </Representation>
-  """.trimIndent()
-}
-
-private fun String.escapeXml(): String {
-  return replace("&", "&amp;")
-    .replace("\"", "&quot;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-}
-
 private fun VideoSummary.toPlaybackRequest(): PlaybackRequest {
   val advanceToNextEpisode = shouldAdvanceToNextHistoryEpisode()
   return PlaybackRequest(
@@ -2834,421 +2554,3 @@ private tailrec fun Context.findActivity(): Activity? {
     else -> null
   }
 }
-
-@Composable
-private fun PlayerTouchGestureLayer(
-  enabled: Boolean,
-  activePanel: PlayerPanel,
-  controlsVisible: Boolean,
-  previewPositionMs: Long?,
-  completionReported: Boolean,
-  showUnfollowConfirm: Boolean,
-  playbackSpeed: Float,
-  player: ExoPlayer,
-  audioManager: AudioManager?,
-  activity: Activity?,
-  onSingleTap: () -> Unit,
-  onDoubleTap: () -> Unit,
-  onSpeedBoostStart: () -> Unit,
-  onSpeedBoostEnd: () -> Unit,
-  onTouchSeekStart: () -> Unit,
-  onTouchSeekPreview: (Long, Long) -> Unit,
-  onTouchSeekEnd: () -> Unit,
-  onTouchSeekCancel: () -> Unit,
-  onExitGesture: () -> Unit,
-  onBrightnessChanged: (Int) -> Unit,
-  onVolumeChanged: (Int) -> Unit,
-  onTouchAdjustmentEnd: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  if (!enabled) return
-
-  val density = LocalDensity.current
-  val edgeSwipeWidthPx = with(density) { BiliSizing.PlayerTouchEdgeSwipeWidth.toPx() }
-  val bottomGestureIgnoreHeightPx = with(density) { BiliSizing.PlayerTouchBottomGestureIgnoreHeight.toPx() }
-  var speedBoostActive by remember { mutableStateOf(false) }
-
-  fun endSpeedBoostIfNeeded() {
-    if (speedBoostActive) {
-      speedBoostActive = false
-      onSpeedBoostEnd()
-    }
-  }
-
-  Box(
-    modifier = modifier
-      .fillMaxSize()
-      .pointerInput(
-        activePanel,
-        controlsVisible,
-        previewPositionMs,
-        completionReported,
-        showUnfollowConfirm,
-        playbackSpeed,
-      ) {
-        detectTapGestures(
-          onTap = {
-            if (!showUnfollowConfirm) {
-              onSingleTap()
-            }
-          },
-          onDoubleTap = {
-            if (!showUnfollowConfirm && activePanel == PlayerPanel.None && previewPositionMs == null && !completionReported) {
-              endSpeedBoostIfNeeded()
-              onDoubleTap()
-            }
-          },
-          onLongPress = {
-            if (
-              !showUnfollowConfirm &&
-              activePanel == PlayerPanel.None &&
-              previewPositionMs == null &&
-              !completionReported &&
-              player.isPlaying
-            ) {
-              speedBoostActive = true
-              onSpeedBoostStart()
-            }
-          },
-          onPress = {
-            try {
-              tryAwaitRelease()
-            } finally {
-              endSpeedBoostIfNeeded()
-            }
-          },
-        )
-      }
-      .pointerInput(
-        activePanel,
-        completionReported,
-        showUnfollowConfirm,
-        edgeSwipeWidthPx,
-        bottomGestureIgnoreHeightPx,
-        speedBoostActive,
-      ) {
-        var dragStart = Offset.Zero
-        var dragTotal = Offset.Zero
-        var dragMode: PlayerTouchDragMode? = null
-        var initialSeekPositionMs = 0L
-        var seekDurationMs = 0L
-        var seekTargetMs = -1L
-        var initialBrightness = TouchDefaultBrightness
-        var initialVolume = 0
-        var maxVolume = 1
-
-        detectDragGestures(
-          onDragStart = { offset ->
-            dragStart = offset
-            dragTotal = Offset.Zero
-            dragMode = null
-            initialSeekPositionMs = 0L
-            seekDurationMs = 0L
-            seekTargetMs = -1L
-            initialBrightness = currentWindowBrightness(activity)
-            maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
-            initialVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.coerceIn(0, maxVolume) ?: 0
-            if (
-              showUnfollowConfirm ||
-              activePanel != PlayerPanel.None ||
-              completionReported ||
-              speedBoostActive ||
-              offset.y > size.height - bottomGestureIgnoreHeightPx
-            ) {
-              dragMode = PlayerTouchDragMode.Ignored
-            }
-          },
-          onDrag = { change, dragAmount ->
-            if (dragMode == PlayerTouchDragMode.Ignored) {
-              return@detectDragGestures
-            }
-
-            dragTotal += dragAmount
-            val width = size.width.toFloat().coerceAtLeast(1f)
-            val height = size.height.toFloat().coerceAtLeast(1f)
-            if (dragMode == null) {
-              val deltaX = abs(dragTotal.x)
-              val deltaY = abs(dragTotal.y)
-              dragMode = when {
-                deltaX > deltaY -> {
-                  if (dragStart.x > width - edgeSwipeWidthPx) {
-                    PlayerTouchDragMode.EdgeBack
-                  } else {
-                    initialSeekPositionMs = player.currentPosition.takeIf { it >= 0L } ?: 0L
-                    seekDurationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-                    seekTargetMs = initialSeekPositionMs
-                    onTouchSeekStart()
-                    PlayerTouchDragMode.Seek
-                  }
-                }
-                deltaY > deltaX -> {
-                  if (dragStart.x < width / 2f) {
-                    PlayerTouchDragMode.Brightness
-                  } else {
-                    PlayerTouchDragMode.Volume
-                  }
-                }
-                else -> null
-              }
-            }
-
-            when (dragMode) {
-              PlayerTouchDragMode.Seek -> {
-                change.consume()
-                val seekChangeMs = ((dragTotal.x / width) * TouchSeekRangeMs).roundToLong()
-                val maxSeek = seekDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
-                val nextTargetMs = (initialSeekPositionMs + seekChangeMs).coerceIn(0L, maxSeek)
-                if (nextTargetMs != seekTargetMs) {
-                  seekTargetMs = nextTargetMs
-                  onTouchSeekPreview(nextTargetMs, nextTargetMs - initialSeekPositionMs)
-                }
-              }
-              PlayerTouchDragMode.Brightness -> {
-                change.consume()
-                val nextBrightness = (initialBrightness + (-dragTotal.y / height))
-                  .coerceIn(TouchMinimumBrightness, 1f)
-                setWindowBrightness(activity, nextBrightness)
-                onBrightnessChanged((nextBrightness * 100f).roundToInt().coerceIn(0, 100))
-              }
-              PlayerTouchDragMode.Volume -> {
-                change.consume()
-                val nextVolume = (initialVolume + ((-dragTotal.y / height) * maxVolume))
-                  .roundToInt()
-                  .coerceIn(0, maxVolume)
-                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, nextVolume, 0)
-                val percent = ((nextVolume.toFloat() / maxVolume.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
-                onVolumeChanged(percent)
-              }
-              PlayerTouchDragMode.EdgeBack -> {
-                change.consume()
-              }
-              PlayerTouchDragMode.Ignored,
-              null -> Unit
-            }
-          },
-          onDragEnd = {
-            val width = size.width.toFloat().coerceAtLeast(1f)
-            when (dragMode) {
-              PlayerTouchDragMode.Seek -> onTouchSeekEnd()
-              PlayerTouchDragMode.Brightness,
-              PlayerTouchDragMode.Volume -> onTouchAdjustmentEnd()
-              PlayerTouchDragMode.EdgeBack -> {
-                val commitDistancePx = edgeSwipeWidthPx * TouchEdgeBackCommitRatio
-                val rightEdgeBack = dragStart.x > width - edgeSwipeWidthPx && dragTotal.x < -commitDistancePx
-                if (rightEdgeBack) {
-                  onExitGesture()
-                }
-              }
-              PlayerTouchDragMode.Ignored,
-              null -> Unit
-            }
-            dragMode = null
-          },
-          onDragCancel = {
-            when (dragMode) {
-              PlayerTouchDragMode.Seek -> onTouchSeekCancel()
-              PlayerTouchDragMode.Brightness,
-              PlayerTouchDragMode.Volume -> onTouchAdjustmentEnd()
-              PlayerTouchDragMode.EdgeBack,
-              PlayerTouchDragMode.Ignored,
-              null -> Unit
-            }
-            dragMode = null
-          },
-        )
-      },
-  )
-}
-
-@Composable
-private fun PlayerTouchFeedbackOverlay(
-  feedback: PlayerTouchFeedback,
-  modifier: Modifier = Modifier,
-) {
-  val performancePolicy = LocalBiliPerformancePolicy.current
-  val refined = performancePolicy.cinematicVisualEffectsEnabled
-  val shape = RoundedCornerShape(BiliRadius.Panel)
-  val feedbackSize = when {
-    performancePolicy.lowSpecMode -> BiliSizing.PlayerTouchFeedbackCompactSize
-    refined -> BiliSizing.PlayerTouchFeedbackRefinedSize
-    else -> BiliSizing.PlayerTouchFeedbackSize
-  }
-  val iconSize = if (refined) {
-    BiliSizing.PlayerTouchFeedbackRefinedIconSize
-  } else {
-    BiliSizing.PlayerTouchFeedbackIconSize
-  }
-  val surfaceAlpha = when {
-    performancePolicy.lowSpecMode -> BiliFocus.PlayerTouchFeedbackSmoothSurfaceAlpha
-    refined -> BiliFocus.PlayerTouchFeedbackRefinedSurfaceAlpha
-    else -> BiliFocus.PlayerTouchFeedbackBalancedSurfaceAlpha
-  }
-  val borderAlpha = when {
-    performancePolicy.lowSpecMode -> BiliFocus.PlayerTouchFeedbackSmoothBorderAlpha
-    refined -> BiliFocus.PlayerTouchFeedbackRefinedBorderAlpha
-    else -> BiliFocus.PlayerTouchFeedbackBalancedBorderAlpha
-  }
-  val iconRes = when (feedback.type) {
-    PlayerTouchFeedbackType.Brightness -> R.drawable.ic_player_brightness
-    PlayerTouchFeedbackType.Volume -> R.drawable.ic_player_volume
-    PlayerTouchFeedbackType.SpeedBoost -> R.drawable.ic_player_speed_boost
-  }
-  val contentDescription = when (feedback.type) {
-    PlayerTouchFeedbackType.Brightness -> stringResource(R.string.player_touch_brightness, feedback.percent)
-    PlayerTouchFeedbackType.Volume -> stringResource(R.string.player_touch_volume, feedback.percent)
-    PlayerTouchFeedbackType.SpeedBoost -> stringResource(R.string.player_touch_speed_boost)
-  }
-
-  Box(
-    modifier = modifier
-      .size(feedbackSize)
-      .clip(shape)
-      .biliLiquidGlassSurface(
-        enabled = refined && performancePolicy.liquidGlassCardsEnabled,
-        shape = shape,
-        surfaceColor = BiliColors.PlayerPanel.copy(alpha = surfaceAlpha),
-        borderColor = BiliColors.TextPrimary.copy(alpha = borderAlpha),
-        borderWidth = BiliFocus.RestingBorderWidth,
-      )
-      .background(
-        color = BiliColors.Transparent,
-        shape = RoundedCornerShape(BiliRadius.Panel),
-      ),
-    contentAlignment = Alignment.Center,
-  ) {
-    if (feedback.type != PlayerTouchFeedbackType.SpeedBoost) {
-      PlayerTouchFeedbackProgressRing(
-        percent = feedback.percent,
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(BiliSpacing.Sm),
-      )
-    }
-    Icon(
-      painter = painterResource(iconRes),
-      contentDescription = contentDescription,
-      tint = BiliColors.TextPrimary,
-      modifier = Modifier.size(iconSize),
-    )
-  }
-}
-
-@Composable
-private fun PlayerTouchSpeedBoostOverlay(
-  modifier: Modifier = Modifier,
-) {
-  val shape = RoundedCornerShape(BiliSizing.PlayerTouchSpeedBoostHeight / 2)
-  Row(
-    modifier = modifier
-      .size(
-        width = BiliSizing.PlayerTouchSpeedBoostWidth,
-        height = BiliSizing.PlayerTouchSpeedBoostHeight,
-      )
-      .background(
-        color = BiliColors.PlayerPanel.copy(alpha = BiliFocus.PlayerTouchFeedbackBalancedSurfaceAlpha),
-        shape = shape,
-      )
-      .border(
-        width = BiliFocus.RestingBorderWidth,
-        color = BiliColors.BiliPink.copy(alpha = BiliFocus.PlayerTouchFeedbackTrackAlpha),
-        shape = shape,
-      )
-      .padding(
-        horizontal = BiliSizing.PlayerTouchSpeedBoostHorizontalPadding,
-        vertical = BiliSizing.PlayerTouchSpeedBoostVerticalPadding,
-      ),
-    horizontalArrangement = Arrangement.spacedBy(
-      space = BiliSpacing.Sm,
-      alignment = Alignment.CenterHorizontally,
-    ),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Icon(
-      painter = painterResource(R.drawable.ic_player_speed_boost),
-      contentDescription = stringResource(R.string.player_touch_speed_boost),
-      tint = BiliColors.BiliPink,
-      modifier = Modifier.size(BiliSizing.PlayerTouchSpeedBoostIconSize),
-    )
-    Text(
-      text = stringResource(R.string.player_touch_speed_boost_badge),
-      color = BiliColors.TextPrimary,
-      fontSize = BiliTypography.PlayerStatus,
-      fontWeight = FontWeight.Bold,
-      maxLines = 1,
-    )
-  }
-}
-
-@Composable
-private fun PlayerTouchFeedbackProgressRing(
-  percent: Int,
-  modifier: Modifier = Modifier,
-) {
-  Canvas(modifier = modifier) {
-    val strokeWidth = BiliSizing.PlayerTouchFeedbackRingStroke.toPx()
-    val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-    drawArc(
-      color = BiliColors.TextPrimary.copy(alpha = BiliFocus.PlayerTouchFeedbackTrackAlpha),
-      startAngle = -90f,
-      sweepAngle = 360f,
-      useCenter = false,
-      style = stroke,
-    )
-    drawArc(
-      color = BiliColors.BiliPink,
-      startAngle = -90f,
-      sweepAngle = percent.coerceIn(0, 100) * 3.6f,
-      useCenter = false,
-      style = stroke,
-    )
-  }
-}
-
-private fun currentWindowBrightness(activity: Activity?): Float {
-  val brightness = activity?.window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-  return brightness.takeIf { value -> value >= 0f } ?: TouchDefaultBrightness
-}
-
-private fun setWindowBrightness(activity: Activity?, brightness: Float) {
-  val window = activity?.window ?: return
-  val attributes = window.attributes
-  attributes.screenBrightness = brightness.coerceIn(TouchMinimumBrightness, 1f)
-  window.attributes = attributes
-}
-
-private enum class PlayerTouchDragMode {
-  Seek,
-  Brightness,
-  Volume,
-  EdgeBack,
-  Ignored,
-}
-
-private const val SeekStepMs = 10_000L
-
-/** 拖动加速诊断日志（只在每次播放的头几条打）。 */
-private const val SeekLogTag = "BiliTVNative:Seek"
-private const val SeekLogLimit = 40
-private const val SpeedMatchTolerance = 0.001f
-private const val TouchSeekRangeMs = 90_000L
-private const val TouchSpeedBoostRate = 2.0f
-private const val TouchDefaultBrightness = 0.5f
-private const val TouchMinimumBrightness = 0.02f
-private const val TouchEdgeBackCommitRatio = 0.625f
-private const val OnlineCountRefreshMs = 60_000L
-private const val HiddenProgressPollMs = 1_000L
-private const val ExitConfirmWindowMs = 3_000L
-private const val ExitFrameTimeoutMs = 350L
-private const val CompletedProgressSeconds = -1
-private const val CompletionActionDelayMs = 3_000L
-private const val PlayerWakeLockTimeoutMs = 10 * 60 * 1000L
-private const val AirJumpWarningLeadMs = 3_500L
-private const val AirJumpCompletionToastSuppressMs = 1_500L
-private const val AirJumpRewindResetThresholdMs = 2_000L
-private const val AirJumpRewindResetLeadMs = 1_000L
-private const val PlayerDanmakuLogTag = "BiliTVNative:Danmaku"
-private const val PlayerCompletionLogTag = "BiliTVNative:Completion"
-private const val PreEndPromptPollMs = 200L
-
-/** 无下一集时，提前这么多毫秒预取相关推荐，保证片尾前 5 秒弹卡时目标已就绪。 */
-private const val RelatedPreloadBufferMs = 5_000L

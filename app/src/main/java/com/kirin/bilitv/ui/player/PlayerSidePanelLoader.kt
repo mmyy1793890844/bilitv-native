@@ -1,6 +1,7 @@
 package com.kirin.bilitv.ui.player
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.network.SpaceVideoRetryMode
 import com.kirin.bilitv.core.network.VideoRepository
@@ -50,7 +51,7 @@ internal fun CoroutineScope.launchUpVideosPanelLoad(
   val cacheKey = upVideoCacheKey(ownerMid, order)
   val resolvedCachedVideos = readCachedVideos(cacheKey)
     .withoutCurrentVideo(resolvedRequest)
-  Log.i(
+  BiliLog.i(
     PlayerUpVideosLogTag,
     "resolved token=$loadToken bvid=${initialRequest.bvid} order=$order ownerMid=$ownerMid " +
       "metadataMid=${resolvedMetadata?.ownerMid ?: 0L} cache=${resolvedCachedVideos.size}",
@@ -61,7 +62,7 @@ internal fun CoroutineScope.launchUpVideosPanelLoad(
   }
 
   val networkResult = if (ownerMid <= 0L) {
-    Log.w(PlayerUpVideosLogTag, "skip network token=$loadToken bvid=${initialRequest.bvid} order=$order: ownerMid=0")
+    BiliLog.w(PlayerUpVideosLogTag, "skip network token=$loadToken bvid=${initialRequest.bvid} order=$order: ownerMid=0")
     Result.success(emptyList())
   } else {
     runCatching {
@@ -73,13 +74,13 @@ internal fun CoroutineScope.launchUpVideosPanelLoad(
     }
   }
   val videos = networkResult.onFailure { error ->
-    Log.w(
+    BiliLog.w(
       PlayerUpVideosLogTag,
       "network failed token=$loadToken mid=$ownerMid order=$order bvid=${initialRequest.bvid}: ${error.toLogBrief()}",
     )
   }.getOrDefault(emptyList())
   if (!isCurrentUpVideosLoad(loadToken)) {
-    Log.i(
+    BiliLog.i(
       PlayerUpVideosLogTag,
       "discard token=$loadToken ${currentLoadDescription()} network=${videos.size}",
     )
@@ -91,7 +92,7 @@ internal fun CoroutineScope.launchUpVideosPanelLoad(
   if (videos.isNotEmpty()) {
     cacheVideos(cacheKey, videos)
   }
-  Log.i(
+  BiliLog.i(
     PlayerUpVideosLogTag,
     "apply token=$loadToken mid=$ownerMid order=$order network=${videos.size} next=${nextVideos.size} " +
       "usedCacheFallback=${videos.isEmpty() && nextVideos.isNotEmpty()}",
@@ -112,7 +113,7 @@ internal fun CoroutineScope.launchUpVideosPanelLoad(
           retryMode = SpaceVideoRetryMode.Recovery,
         )
       }.onFailure { error ->
-        Log.w(
+        BiliLog.w(
           PlayerUpVideosLogTag,
           "background retry failed token=$loadToken mid=$ownerMid order=$order bvid=${initialRequest.bvid}: ${error.toLogBrief()}",
         )
@@ -125,7 +126,7 @@ internal fun CoroutineScope.launchUpVideosPanelLoad(
         return@launch
       }
       cacheVideos(cacheKey, recoveryVideos)
-      Log.i(
+      BiliLog.i(
         PlayerUpVideosLogTag,
         "background apply token=$loadToken mid=$ownerMid order=$order network=${recoveryVideos.size} " +
           "next=${recoveredVideos.size}",
@@ -138,7 +139,7 @@ internal fun CoroutineScope.launchUpVideosPanelLoad(
   val followed = runCatching {
     videoRepository.checkFollowStatus(ownerMid)
   }.onFailure { error ->
-    Log.w(PlayerUpVideosLogTag, "follow check failed token=$loadToken mid=$ownerMid: ${error.toLogBrief()}")
+    BiliLog.w(PlayerUpVideosLogTag, "follow check failed token=$loadToken mid=$ownerMid: ${error.toLogBrief()}")
   }.getOrDefault(false)
   if (!isCurrentUpVideosLoad(loadToken)) {
     return@launch

@@ -1,6 +1,7 @@
 package com.kirin.bilitv.core.live
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 import com.kirin.bilitv.core.auth.WbiKeyRepository
 import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.network.BiliApiClient
@@ -54,7 +55,7 @@ class LiveRepository(
     val liveStatus = data?.int("live_status") ?: 0
     val areaName = data?.string("area_name").orEmpty()
     val anchorName = runCatching { fetchAnchorName(roomId) }.getOrDefault("")
-    Log.i(
+    BiliLog.i(
       LogTag,
       "room_info room=$roomId live_status=$liveStatus online=$online area=$areaName title=$title anchor=$anchorName",
     )
@@ -104,7 +105,7 @@ class LiveRepository(
         biliJct = biliJct,
       ).rootObject()
       lastCode = root.int("code")
-      Log.i(LogTag, "playinfo room=$roomId qn_req=$qn code=$lastCode cookie=${sessData != null}")
+      BiliLog.i(LogTag, "playinfo room=$roomId qn_req=$qn code=$lastCode cookie=${sessData != null}")
       val data = root.obj("data")
       lastLiveStatus = data?.int("live_status") ?: 0
       val playurl = data?.obj("playurl_info")?.obj("playurl")
@@ -133,7 +134,7 @@ class LiveRepository(
 
     val qualities = parseQualities(qnDesc = chosenDesc ?: flvDesc, acceptQn = candidate.acceptQn)
 
-    Log.i(
+    BiliLog.i(
       LogTag,
       "stream_chosen protocol=${candidate.stream.protocol} format=${candidate.stream.format} " +
         "codec=${candidate.stream.codec} cur_qn=${candidate.stream.servedQn} host=${candidate.stream.host} " +
@@ -388,7 +389,7 @@ class LiveRepository(
     // vc144：端口必须跟着 host_list 走（下发 2245），之前固定 443，服务端 101 后立刻 EOF。
     val wssPort = hostEntries.firstOrNull()?.int("wss_port")?.takeIf { port -> port > 0 } ?: DefaultWssPort
     val wsPort = hostEntries.firstOrNull()?.int("ws_port")?.takeIf { port -> port > 0 } ?: DefaultWsPort
-    Log.i(LogTag, "danmu_info room=$roomId hosts=${hosts.size} port=$wssPort plain=$wsPort signed=${keys != null}")
+    BiliLog.i(LogTag, "danmu_info room=$roomId hosts=${hosts.size} port=$wssPort plain=$wsPort signed=${keys != null}")
     return LiveDanmuInfo(token = token, hosts = hosts, wssPort = wssPort, wsPort = wsPort)
   }
 

@@ -1,5 +1,7 @@
 package com.kirin.bilitv.ui.featured
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -493,7 +495,7 @@ private fun FeaturedInlineFeed(
     // 倍速生效时给一行明确反馈，主人不用猜现在一下跳多远。
     stateText = if (step.multiplier > 1) "快进 ×${step.multiplier}" else ""
     if (seekLogCount++ < SeekLogLimit) {
-      android.util.Log.i(
+      BiliLog.i(
         SeekLogTag,
         "seek_preview mult=${step.multiplier} delta=${step.deltaMs} base=$base target=$next duration=$duration",
       )
@@ -753,7 +755,7 @@ private fun FeaturedInlineFeed(
         continue
       }
       if (pauseWatchLogCount++ < PauseWatchLogLimit) {
-        android.util.Log.i(
+        BiliLog.i(
           FeaturedPauseLogTag,
           "pause_auto_resume state=$state pos=${player.currentPosition} dur=${player.duration}",
         )

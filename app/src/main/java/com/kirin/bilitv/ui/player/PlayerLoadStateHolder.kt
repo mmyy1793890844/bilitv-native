@@ -1,6 +1,7 @@
 package com.kirin.bilitv.ui.player
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -174,7 +175,7 @@ internal class PlayerLoadStateHolder(
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
-      Log.w(PlayerUpVideosLogTag, "metadata resolve failed bvid=${request.bvid}: ${error.toLogBrief()}")
+      BiliLog.w(PlayerUpVideosLogTag, "metadata resolve failed bvid=${request.bvid}: ${error.toLogBrief()}")
       null
     } ?: return null
     if (viewState.displayRequest == request) {

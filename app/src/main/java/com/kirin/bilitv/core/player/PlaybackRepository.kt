@@ -1,6 +1,7 @@
 package com.kirin.bilitv.core.player
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 import com.kirin.bilitv.core.auth.WbiKeyRepository
 import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.network.BiliApiClient
@@ -79,7 +80,7 @@ class PlaybackRepository(
       codecCapability = codecCapability,
     )
     val requestedQualityId = request.preferredQualityId ?: qualityPreference.requestedQualityId
-    Log.i(
+    BiliLog.i(
       PlaybackLogTag,
       "playurl codec requested=${codecPreference.key} effective=${effectiveCodecPreference.key} fnval=$fnval qn=$requestedQualityId",
     )
@@ -119,7 +120,7 @@ class PlaybackRepository(
     root.requireBiliCodeOk(if (isPgcPlayback) "pgc playurl" else "playurl")
     val payload = (if (isPgcPlayback) root.obj("result") else root.obj("data")) ?: JsonObject(emptyMap())
     if (isPgcPlayback) {
-      Log.i(
+      BiliLog.i(
         PlaybackLogTag,
         "pgc playurl ep_id=${request.pgcEpId} cid=${request.cid} is_preview=${payload.int("is_preview")} " +
           "has_dash=${payload.obj("dash") != null} durl_count=${(payload["durl"] as? JsonArray)?.size ?: 0}",
@@ -202,7 +203,7 @@ class PlaybackRepository(
     val detail = runCatching {
       pgcRepository.getSeasonDetail(seasonId = request.pgcSeasonId, epId = request.pgcEpId)
     }.onFailure { error ->
-      Log.w(PlaybackLogTag, "pgc metadata failed ep_id=${request.pgcEpId} season_id=${request.pgcSeasonId}", error)
+      BiliLog.w(PlaybackLogTag, "pgc metadata failed ep_id=${request.pgcEpId} season_id=${request.pgcSeasonId}", error)
     }.getOrNull() ?: return null
     val episodes = detail.episodes
     if (episodes.isEmpty()) return null
@@ -220,7 +221,7 @@ class PlaybackRepository(
         bvid = episode.bvid,
       )
     }
-    Log.i(
+    BiliLog.i(
       PlaybackLogTag,
       "pgc metadata season=${detail.seasonId} type=${detail.seasonType} title=${detail.title} " +
         "episodes=${episodes.size} currentEp=${current.epId} currentCid=${current.cid} multiVersion=${detail.hasMultipleVersions}",
@@ -317,7 +318,7 @@ class PlaybackRepository(
     val biliJct = sessionStore.biliJct.first()
     if (sessData.isNullOrBlank() || biliJct.isNullOrBlank()) {
       // 未登录时会静默不上报，历史里自然一条都没有——记一行，便于区分「没上报」和「上报被风控」。
-      Log.w(PlaybackLogTag, "heartbeat skipped: not logged in bvid=$bvid cid=$cid")
+      BiliLog.w(PlaybackLogTag, "heartbeat skipped: not logged in bvid=$bvid cid=$cid")
       return false
     }
 
@@ -354,13 +355,13 @@ class PlaybackRepository(
       }
       if (result.isSuccess) {
         if (heartbeatOkLogBudget.getAndIncrement() < 8) {
-          Log.i(PlaybackLogTag, "heartbeat report ok bvid=$bvid cid=$cid progress=$progressSeconds")
+          BiliLog.i(PlaybackLogTag, "heartbeat report ok bvid=$bvid cid=$cid progress=$progressSeconds")
         }
         return true
       }
       lastError = result.exceptionOrNull()
     }
-    Log.w(
+    BiliLog.w(
       PlaybackLogTag,
       "heartbeat report failed bvid=$bvid cid=$cid progress=$progressSeconds error=${lastError?.message.orEmpty()}",
     )
@@ -456,7 +457,7 @@ class PlaybackRepository(
     val selectedQualityTracks = acceptedVideoTracks.filter { track -> track.id == selectedQuality.id }
       .ifEmpty { acceptedVideoTracks }
       .sortedWith(videoTrackComparator(codecPreference))
-    Log.i(
+    BiliLog.i(
       PlaybackLogTag,
       "playurl qn requested=$requestedQualityId returned=${selectedQuality.id} tracks=" +
         selectedQualityTracks.joinToString { track ->
@@ -464,7 +465,7 @@ class PlaybackRepository(
           "${track.id}:${track.width}x${track.height}:${track.codecLabel()}:${track.bandwidth}$fps"
         },
     )
-    Log.i(
+    BiliLog.i(
       PlaybackLogTag,
       "playurl audio selected=" +
         (rankedAudioTracks.firstOrNull()?.let { track ->
@@ -475,7 +476,7 @@ class PlaybackRepository(
         " dolbyType=${(dash?.get("dolby") as? JsonObject)?.int("type") ?: 0}" +
         " flacDisplay=${(dash?.get("flac") as? JsonObject)?.let { flac -> flac["display"]?.toString() } ?: "none"}",
     )
-    Log.i(
+    BiliLog.i(
       PlaybackLogTag,
       "playurl formats accept_quality=" +
         ((data["accept_quality"] as? JsonArray)?.joinToString(",") { element -> element.toString() } ?: "none") +
@@ -490,7 +491,7 @@ class PlaybackRepository(
         } ?: "none"),
     )
     if (progressiveUrl.isNotBlank()) {
-      Log.i(
+      BiliLog.i(
         PlaybackLogTag,
         "playurl progressive fallback is_preview=$isPreview durl_urls=${durlUrls.size} duration_ms=$durlLengthMs",
       )
@@ -527,7 +528,7 @@ class PlaybackRepository(
       ?.takeIf { rawBaseUrl.isMcdnP2pHost() }
     val baseUrl = httpCdnBaseUrl ?: rawBaseUrl
     if (httpCdnBaseUrl != null) {
-      Log.i(PlaybackLogTag, "playurl track fallback id=${int("id")} from=mcdn to=httpCdn")
+      BiliLog.i(PlaybackLogTag, "playurl track fallback id=${int("id")} from=mcdn to=httpCdn")
     }
     val trackId = int("id")
     val codecsValue = string("codecs")

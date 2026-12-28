@@ -1,5 +1,7 @@
 package com.kirin.bilitv.core.update
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
@@ -56,7 +58,7 @@ object UpdateInstaller {
 
   private fun submitSession(activity: Activity, apk: File): Boolean =
     runCatching { UpdateInstallSession.submit(activity, apk) }
-      .onFailure { android.util.Log.w(TAG, "session failure=${installerError(it)}") }
+      .onFailure { BiliLog.w(TAG, "session failure=${installerError(it)}") }
       .isSuccess
 
   private fun openUnknownSourceSettings(activity: Activity): Boolean =
@@ -113,7 +115,7 @@ object UpdateInstaller {
       val result = runCatching { activity.startActivity(candidate) }
       if (result.isSuccess) return true
       // 只记入口序号与异常类别，不输出文件路径。
-      android.util.Log.w(TAG, "installer entry=${index + 1} failure=${installerError(result.exceptionOrNull()!!)}")
+      BiliLog.w(TAG, "installer entry=${index + 1} failure=${installerError(result.exceptionOrNull()!!)}")
     }
     return false
   }

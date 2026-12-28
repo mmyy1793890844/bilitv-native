@@ -1,6 +1,7 @@
 package com.kirin.bilitv.ui.player
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -88,7 +89,7 @@ internal class PlayerSidePanelStateHolder {
     val knownOwnerMid = displayRequest.ownerMid.takeIf { it > 0L } ?: metadata?.ownerMid ?: 0L
     val cachedVideos = upVideoCache[upVideoCacheKey(knownOwnerMid, order)].orEmpty()
       .withoutCurrentVideo(displayRequest)
-    Log.i(
+    BiliLog.i(
       PlayerUpVideosLogTag,
       "open start token=$loadToken bvid=${displayRequest.bvid} cid=${displayRequest.cid} order=$order " +
         "knownMid=$knownOwnerMid cache=${cachedVideos.size}",

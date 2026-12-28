@@ -71,7 +71,18 @@ TV / Remote 路径保留：
 - Repository 负责网络、播放信息、进度、评论和账号数据；DataStore 负责设置、会话、搜索历史和本地播放进度。
 - TV 焦点请求、LazyGrid/LazyColumn 滚动、Touch 手势、`ExoPlayer`、`PlayerView`、`SurfaceView`、WakeLock 和高频播放位置仍保留在 UI runtime，因为这些状态与 Compose/Android 生命周期和真实控件直接绑定。
 
+播放器与搜索的 UI 文件按职责拆分，避免继续堆放成单文件：
+- 播放器：`PlayerScreen.kt`（入口与播放会话）、`PlayerOverlay.kt`（TV/共享控制浮层）、`PlayerTouchOverlay.kt`（触摸控制层）、`PlayerPanelsOverlay.kt`（选集/UP主/相关/评论/设置等侧栏）、`PlayerTouchControls.kt`（触屏手势与亮度反馈）、`PlayerCompletionOverlay.kt`（片尾提示）、`PlayerDashMediaItem.kt`（DASH 清单构建）、`PlayerControlsAutoHidePolicy.kt`（控件自动隐藏策略）。
+- 搜索：`SearchScreen.kt` 负责触屏路径与 TV/触屏统一入口，TV 首页、键盘弹层和结果页在 `V3SearchScreen.kt`；焦点恢复策略在 `SearchFocusPolicy.kt`，下一页合并策略在 `SearchPaginationPolicy.kt`，接口分页元数据判定在 `core/network/SearchPagePolicy.kt`。旧版无引用的 TV 搜索键盘/结果代码已删除。
+- 日志与凭据：业务日志统一走 `core/logging/BiliLog.kt`，Release 包静默；`SessionStore` 的 SESSDATA / bili_jct / buvid3 / buvid4 使用 Android Keystore AES-256-GCM 加密落盘，旧明文 key 自动后台迁移并保留失败回退。
+
 这种拆分让数据逻辑可以独立测试和跨 TV/平板复用，同时避免把高频播放器状态塞进宽 `StateFlow`，导致不必要的大范围重组。
+
+## 工程规范与安全
+
+- **日志**：禁止在业务代码直接调用 `android.util.Log`，统一用 `BiliLog`；`NoTemporaryDiagnosticsTest` 会阻止临时诊断开关和直接 `Log.i/w/e` 回流生产源码（`DanmakuLayer.kt` 仅保留 `Log.WARN` 常量用于第三方弹幕库配置）。
+- **凭据加密**：`SessionStore` 敏感字段密文带 `enc:v1:` 前缀（AES-GCM，密钥存于 Android Keystore 不可导出）；读取兼容旧明文 key，首次启动自动迁移并删除旧 key；Keystore 异常时退回明文存储，密文损坏时回退旧明文，保证不丢登录态。
+- **回归测试**：`app/src/test` 现有 19 个测试类、69 条 JVM 单测，覆盖搜索分页元数据/合并、搜索焦点恢复、播放控件自动隐藏、会话凭据编解码与旧版日志卫生；改动播放器焦点计时、搜索分页或凭据存储前先跑 `:app:testDebugUnitTest`。
 
 当前工程没有引入 Room、Koin 或 Compose Navigation。现阶段继续使用显式 `AppContainer`、Repository、Flow、DataStore 和轻量 ViewModel；只有出现明确需求时才会评估新增基础设施。
 

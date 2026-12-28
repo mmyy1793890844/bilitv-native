@@ -1,7 +1,8 @@
 package com.kirin.bilitv.core.network
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.util.Base64
-import android.util.Log
 import com.kirin.bilitv.core.auth.WbiKeyRepository
 import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.model.VideoSummary
@@ -30,7 +31,7 @@ internal class SpaceVideoRepository(
     retryMode: SpaceVideoRetryMode = SpaceVideoRetryMode.Interactive,
   ): List<VideoSummary> {
     if (mid <= 0L) {
-      Log.w(LogTag, "space videos skipped: invalid mid=$mid order=$order page=$page")
+      BiliLog.w(LogTag, "space videos skipped: invalid mid=$mid order=$order page=$page")
       return emptyList()
     }
 
@@ -39,7 +40,7 @@ internal class SpaceVideoRepository(
     val biliJct = session.biliJct
     val (buvid3, buvid4) = ensureSpaceBuvidCookies()
     val keys = wbiKeyRepository.ensureKeys(sessData)
-    Log.i(
+    BiliLog.i(
       LogTag,
       "space videos start mid=$mid order=$order page=$page hasSession=${!sessData.isNullOrBlank()} " +
         "hasWbiKeys=${keys != null} hasBuvid3=${!buvid3.isNullOrBlank()} retryMode=$retryMode",
@@ -135,7 +136,7 @@ internal class SpaceVideoRepository(
     repeat(retryDelaysMs.size + 1) { attempt ->
       if (attempt > 0) {
         val delayMs = retryDelaysMs[attempt - 1]
-        Log.i(
+        BiliLog.i(
           LogTag,
           "space videos $context retry attempt=${attempt + 1} delayMs=$delayMs mid=${params["mid"].orEmpty()} " +
             "order=${params["order"].orEmpty()}",
@@ -151,7 +152,7 @@ internal class SpaceVideoRepository(
       if (!error.isRetryableSpaceFailure()) {
         throw error
       }
-      Log.w(
+      BiliLog.w(
         LogTag,
         "space videos $context retryable failure attempt=${attempt + 1}: ${error.toSpaceVideoBrief()}",
       )
@@ -189,7 +190,7 @@ internal class SpaceVideoRepository(
     val listObject = data?.obj("list")
     val list = listObject?.get("vlist") as? JsonArray
     if (list == null) {
-      Log.w(
+      BiliLog.w(
         LogTag,
         "space videos $context missing vlist mid=$mid order=$order page=$page hasData=${data != null} hasList=${listObject != null}",
       )
@@ -199,12 +200,12 @@ internal class SpaceVideoRepository(
       .mapNotNull { it.asObjectOrNull() }
       .filter { it.string("bvid").isNotBlank() }
       .map(VideoSummaryMappers::fromSpace)
-    Log.i(LogTag, "space videos $context ok mid=$mid order=$order page=$page raw=${list.size} videos=${videos.size}")
+    BiliLog.i(LogTag, "space videos $context ok mid=$mid order=$order page=$page raw=${list.size} videos=${videos.size}")
     return videos
   }
 
   private fun logSpaceVideosFailure(stage: String, error: Throwable) {
-    Log.w(LogTag, "space videos $stage failed: ${error.toSpaceVideoBrief()}")
+    BiliLog.w(LogTag, "space videos $stage failed: ${error.toSpaceVideoBrief()}")
   }
 
   private suspend fun ensureSpaceBuvidCookies(): Pair<String?, String?> {
@@ -222,14 +223,14 @@ internal class SpaceVideoRepository(
       val buvid4 = data?.string("b_4").orEmpty().takeIf { it.isNotBlank() }
       sessionStore.saveDeviceCookies(buvid3 = buvid3, buvid4 = buvid4)
       runCatching { activateBuvid(buvid3) }.onFailure { error ->
-        Log.w(LogTag, "buvid activate failed: ${error.toSpaceVideoBrief()}")
+        BiliLog.w(LogTag, "buvid activate failed: ${error.toSpaceVideoBrief()}")
       }
-      Log.i(LogTag, "buvid ready source=spi hasBuvid3=${buvid3.isNotBlank()} hasBuvid4=${!buvid4.isNullOrBlank()}")
+      BiliLog.i(LogTag, "buvid ready source=spi hasBuvid3=${buvid3.isNotBlank()} hasBuvid4=${!buvid4.isNullOrBlank()}")
       buvid3 to buvid4
     }.getOrElse { error ->
       val fallbackBuvid3 = "${UUID.randomUUID()}infoc"
       sessionStore.saveDeviceCookies(buvid3 = fallbackBuvid3, buvid4 = null)
-      Log.w(LogTag, "buvid spi failed, generated fallback: ${error.toSpaceVideoBrief()}")
+      BiliLog.w(LogTag, "buvid spi failed, generated fallback: ${error.toSpaceVideoBrief()}")
       fallbackBuvid3 to null
     }
   }

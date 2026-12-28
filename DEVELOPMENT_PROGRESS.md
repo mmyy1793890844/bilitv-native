@@ -12,7 +12,15 @@
 
 ## 当前状态
 
-当前阶段（2026-12-29）：1.3.33（versionCode 251）已完成真机 13 项验收并通过，电视已关机；工程侧已补齐 Git 基线、源码托管、独立发布签名、构建脚本与 GitHub Release 发布脚本。历史计划中“直播暂缓 / 不做应用内更新”等描述已过时，当前功能与发布流程以 README 和本段为准。
+当前阶段（2026-12-29）：1.3.33（versionCode 251）已完成真机 13 项验收并通过，电视已关机；工程侧已补齐 Git 基线、源码托管、独立发布签名、构建脚本与 GitHub Release 发布脚本，并完成第一轮长期维护工程化优化（UI 拆分、搜索死代码清理、凭据加密、日志收敛、回归单测补齐）。本轮为纯源码工程化改动，未发新版本号、未覆盖 1.3.33 归档包和线上 Release。历史计划中“直播暂缓 / 不做应用内更新”等描述已过时，当前功能与发布流程以 README 和本段为准。
+
+## 2026-12-29 长期维护工程化优化
+
+- 日志收敛：新增 `core/logging/BiliLog.kt`，全部主源码（20 个文件、约 115 处调用）从 `android.util.Log` 切换到 `BiliLog`；Release 包静默，Debug 包照常输出；`NoTemporaryDiagnosticsTest` 新增直接 `Log.i/w/e` 直调拦截（`DanmakuLayer.kt` 的第三方 `Log.WARN` 常量除外）。
+- 凭据加密：新增 `core/storage/SecretCipher.kt`；`SessionStore` 的 SESSDATA / bili_jct / buvid3 / buvid4 改为 Android Keystore AES-256-GCM 加密写入 `*_enc_v1` key，旧明文 key 启动后在 IO 协程自动迁移并删除；读取同时兼容新密文与旧明文，Keystore 不可用时退回明文，密文损坏回退旧明文，不丢登录态。
+- UI 拆分：`PlayerOverlay.kt` 3186 行 → 1324 行，拆出 `PlayerTouchOverlay.kt`（506 行）、`PlayerPanelsOverlay.kt`（1582 行）；`PlayerScreen.kt` 3254 行 → 2556 行，拆出 `PlayerCompletionOverlay.kt`、`PlayerDashMediaItem.kt`、`PlayerTouchControls.kt`；`SearchScreen.kt` 1267 行 → 749 行，删除无引用的旧电视搜索键盘/结果实现，抽出 `SearchFocusPolicy.kt`。
+- 回归单测：新增 `SearchPagePolicyTest`、`SearchPaginationPolicyTest`、`SearchFocusPolicyTest`、`PlayerControlsAutoHidePolicyTest`、`SessionSecretCodecTest` 共 21 条；全量 `:app:testDebugUnitTest` 19 个测试类 / 69 条全部通过；`:app:compileDebugKotlin` 通过。
+- 待办（后续）：`PlayerScreen.kt` 主 Composable 仍较大（约 2300 行），后续按「播放初始化 / 按键分发 / 进度轮询 / 播放列表解析」继续拆；Git 历史 54.6 MB `.codex-traces/bilitv_mid_rows_trace.html` 若需彻底清理要重写历史并强推 `source` 分支；真机验证需等下次开电视后做一轮冒烟（登录态保持、直播/播放/搜索）。
 
 ## 2026-12-29 工程化基线（1.3.33）
 

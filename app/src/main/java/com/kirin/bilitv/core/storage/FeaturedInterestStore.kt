@@ -1,5 +1,7 @@
 package com.kirin.bilitv.core.storage
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -80,7 +82,7 @@ class FeaturedInterestStore(private val context: Context) {
       )
       preferences[Keys.Profile] = Json.encodeToString(FeaturedInterestProfile.serializer(), next)
       if (interestLogBudget.getAndIncrement() < InterestLogLimit) {
-        android.util.Log.i(
+        BiliLog.i(
           InterestLogTag,
           "featured_interest bvid=$bvid owner=$ownerMid watched=${watchedMs}ms " +
             "duration=${durationMs}ms delta=$delta owners=${next.owners.size} " +

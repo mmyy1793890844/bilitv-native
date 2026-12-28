@@ -1,6 +1,7 @@
 package com.kirin.bilitv.core.social
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 
 import com.kirin.bilitv.core.network.BiliApiClient
 import com.kirin.bilitv.core.network.BiliApiEndpoints
@@ -235,7 +236,7 @@ class VideoInteractionRepository(
           dedeUserId = session.mid,
         ).rootObject()
       } catch (error: BiliNetworkException) {
-        Log.w(
+        BiliLog.w(
           WriteLogTag,
           "$context http=${error.statusCode} buvid3=${!session.buvid3.isNullOrBlank()} " +
             "buvid4=${!session.buvid4.isNullOrBlank()} mid=${session.mid} body=${error.responseBody.take(240)}",
@@ -253,10 +254,10 @@ class VideoInteractionRepository(
       }
       val code = root.int("code")
       if (code == 0) {
-        Log.i(WriteLogTag, "$context ok attempt=$attempt")
+        BiliLog.i(WriteLogTag, "$context ok attempt=$attempt")
         return root
       }
-      Log.w(
+      BiliLog.w(
         WriteLogTag,
         "$context code=$code msg=${root.string("message")} attempt=$attempt " +
           "params=${params + ("csrf" to "*")} referer=$referer body=${root.toString().take(220)}",

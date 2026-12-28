@@ -1,5 +1,7 @@
 package com.kirin.bilitv.ui.featured
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -103,7 +105,7 @@ internal class FeaturedViewModel(
     val ranked = runCatching { FeaturedRanker.rank(videos, profile) }.getOrDefault(videos)
     // 诊断：服务端原第一位 vs 重排后第一位，以及口味档案规模，用来确认这套逻辑真的在改顺序。
     if (rankLogCount++ < RankLogLimit) {
-      android.util.Log.i(
+      BiliLog.i(
         RankLogTag,
         "featured_rank items=${videos.size} owners=${profile.owners.size} " +
           "keywords=${profile.keywords.size} watched=${profile.watched.size} " +

@@ -1,5 +1,7 @@
 package com.kirin.bilitv.core.update
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.app.Activity
 import android.app.ActivityOptions
 import android.app.PendingIntent
@@ -98,7 +100,7 @@ class UpdateInstallResultActivity : Activity() {
       }
     } else {
       preferences.edit().remove(UpdateInstallSession.UpdateInstallSessionActiveKey).apply()
-      android.util.Log.i("BiliUpdate", "install session status=$status")
+      BiliLog.i("BiliUpdate", "install session status=$status")
       if (status != PackageInstaller.STATUS_SUCCESS) {
         val message = getString(R.string.update_install_session_failed, status)
         preferences.edit().putString(UpdateInstallSession.UpdateInstallSessionResultKey, message).apply()

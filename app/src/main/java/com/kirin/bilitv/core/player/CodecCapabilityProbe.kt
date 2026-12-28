@@ -1,9 +1,10 @@
 package com.kirin.bilitv.core.player
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
-import android.util.Log
 import java.util.Locale
 
 data class CodecCapability(
@@ -53,7 +54,7 @@ class CodecCapabilityProbe {
       supportsEac3 = allDecoderMimeTypes.any { mime -> mime == "audio/eac3" || mime.startsWith("audio/eac3-") },
       supportsFlac = "audio/flac" in allDecoderMimeTypes,
     )
-    Log.i(
+    BiliLog.i(
       LogTag,
       "Hardware codecs h264=${capability.supportsH264} h265=${capability.supportsH265} av1=${capability.supportsAv1} " +
         "dolbyVision=${capability.supportsDolbyVision} ac3=${capability.supportsAc3} eac3=${capability.supportsEac3} flac=${capability.supportsFlac}",

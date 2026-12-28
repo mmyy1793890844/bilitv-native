@@ -32,7 +32,7 @@ internal class SearchVideoRepository(
       "keyword" to keyword,
       "search_type" to "video",
       "page" to page.toString(),
-      "pagesize" to SearchPageSize.toString(),
+      "pagesize" to SearchPagePolicy.PageSize.toString(),
       "order" to order,
     )
 
@@ -122,19 +122,15 @@ internal class SearchVideoRepository(
     // PGC 影视结果由 SearchViewModel.loadPgcResults 单独拉取，不再混入 UGC 计数。
     val numPages = data.int("numPages")
     val nextPage = data.int("next")
-    val hasMore = when {
-      numPages > 0 -> page < numPages
-      nextPage > 0 -> nextPage > page
-      else -> rawItems.size >= SearchPageSize
-    }
+    val hasMore = SearchPagePolicy.resolveHasMore(
+      page = page,
+      numPages = numPages,
+      nextPage = nextPage,
+      rawResultCount = rawItems.size,
+    )
     return SearchVideoPage(
       videos = videos,
-      hasMore = hasMore && rawItems.isNotEmpty(),
+      hasMore = hasMore,
     )
   }
-
-  private companion object {
-    const val SearchPageSize = 20
-  }
-
 }

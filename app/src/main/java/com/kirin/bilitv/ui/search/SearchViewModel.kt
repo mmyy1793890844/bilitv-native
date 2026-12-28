@@ -182,14 +182,10 @@ internal class SearchViewModel(
         ) {
           return@launch
         }
-        val mergedVideos = latestState.videos.appendUniqueByBvid(nextPageResult.videos)
-        latestState.copy(
-          videos = mergedVideos,
-          nextPage = pageToLoad + 1,
-          loadingMore = false,
-          endReached = !nextPageResult.hasMore ||
-            mergedVideos.size == latestState.videos.size,
-          loadMoreError = "",
+        SearchPaginationPolicy.mergeNextPage(
+          current = latestState,
+          pageToLoad = pageToLoad,
+          incoming = nextPageResult,
         )
       } catch (error: CancellationException) {
         throw error
@@ -324,14 +320,6 @@ internal val SearchSortOptions = listOf(
   SearchSortOption("pubdate", R.string.search_sort_pubdate),
   SearchSortOption("dm", R.string.search_sort_dm),
 )
-
-private fun List<VideoSummary>.appendUniqueByBvid(nextVideos: List<VideoSummary>): List<VideoSummary> {
-  if (nextVideos.isEmpty()) {
-    return this
-  }
-  val knownBvids = mapTo(mutableSetOf()) { video -> video.bvid }
-  return this + nextVideos.filter { video -> knownBvids.add(video.bvid) }
-}
 
 private const val SearchSuggestionDebounceMs = 250L
 private const val FirstPage = 1

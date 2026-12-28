@@ -1,7 +1,9 @@
 package com.kirin.bilitv.ui.player
 
-import android.graphics.Color
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.util.Log
+import android.graphics.Color
 import android.view.View
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -334,7 +336,7 @@ private val windowLogBudget = java.util.concurrent.atomic.AtomicInteger(0)
 
 private fun logWindow(action: String, reason: String, fromMs: Long, untilMs: Long, positionMs: Long) {
   if (windowLogBudget.getAndIncrement() >= 60) return
-  Log.i(
+  BiliLog.i(
     DanmakuWindowLogTag,
     "danmaku_window action=$action reason=$reason from=$fromMs until=$untilMs pos=$positionMs",
   )

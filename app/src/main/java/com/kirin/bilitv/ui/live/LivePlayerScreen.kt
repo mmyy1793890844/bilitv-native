@@ -1,5 +1,7 @@
 package com.kirin.bilitv.ui.live
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.graphics.Color
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -228,7 +230,7 @@ fun LivePlayerScreen(
 
   // 返回键只退出直播页，不退出应用（S2 判据 5 保持）。
   BackHandler {
-    android.util.Log.i(LiveRepository.LogTag, "back_pressed exit_live")
+    BiliLog.i(LiveRepository.LogTag, "back_pressed exit_live")
     onExit()
   }
 
@@ -238,7 +240,7 @@ fun LivePlayerScreen(
         if (firstFrameMs == 0L && prepareStartedAtMs.longValue > 0L) {
           val elapsed = android.os.SystemClock.elapsedRealtime() - prepareStartedAtMs.longValue
           firstFrameMs = elapsed
-          android.util.Log.i(
+          BiliLog.i(
             LiveRepository.LogTag,
             "first_frame_ms=$elapsed since=prepare_start since_create_ms=" + LiveLaunchClock.sinceStartMs(),
           )
@@ -252,7 +254,7 @@ fun LivePlayerScreen(
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == androidx.media3.common.Player.STATE_BUFFERING && firstFrameMs > 0L) {
           rebufferCount += 1
-          android.util.Log.i(LiveRepository.LogTag, "rebuffer n=$rebufferCount")
+          BiliLog.i(LiveRepository.LogTag, "rebuffer n=$rebufferCount")
         }
         if (playbackState == androidx.media3.common.Player.STATE_READY) {
           errorText = ""
@@ -271,7 +273,7 @@ fun LivePlayerScreen(
 
       override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
         val message = error.message.orEmpty()
-        android.util.Log.e(
+        BiliLog.e(
           LiveRepository.LogTag,
           "player_error code=${error.errorCodeName} msg=$message " +
             "state=${player.playbackState} first_frame=$firstFrameMs " +
@@ -286,7 +288,7 @@ fun LivePlayerScreen(
             activeAlternateIndex += 1
             sourceRetryCount += 1
             sourceRetryTick += 1
-            android.util.Log.i(
+            BiliLog.i(
               LiveRepository.LogTag,
               "player_error_retry n=$sourceRetryCount url_index=$activeAlternateIndex",
             )
@@ -358,7 +360,7 @@ fun LivePlayerScreen(
         val headers = repository.playbackHeaders()
         playbackHeaders = headers
         prepareStartedAtMs.longValue = android.os.SystemClock.elapsedRealtime()
-        android.util.Log.i(
+        BiliLog.i(
           LiveRepository.LogTag,
           "prepare room=$roomId qn_req=$currentQn qn_served=${stream.servedQn} " +
             "format=${stream.format} alternates=${stream.alternateUrls.size} " +
@@ -387,7 +389,7 @@ fun LivePlayerScreen(
       if (firstFrameMs == 0L) {
         errorText = lastError.message.orEmpty()
         qualityError = qualityFailedText
-        android.util.Log.e(
+        BiliLog.e(
           LiveRepository.LogTag,
           "load_failed_after_grace msg=${lastError.message} waited_ms=$waitedMs",
         )
@@ -403,7 +405,7 @@ fun LivePlayerScreen(
     errorText = ""
     pendingPlayerError = ""
     prepareStartedAtMs.longValue = android.os.SystemClock.elapsedRealtime()
-    android.util.Log.i(
+    BiliLog.i(
       LiveRepository.LogTag,
       "source_retry room=$roomId n=$sourceRetryCount url_index=$activeAlternateIndex " +
         "format=$streamFormat host=${runCatching { java.net.URI(url).host }.getOrDefault("?")}",
@@ -425,7 +427,7 @@ fun LivePlayerScreen(
     ) {
       errorText = message
       qualityError = qualityFailedText
-      android.util.Log.e(LiveRepository.LogTag, "player_error_after_grace msg=$message")
+      BiliLog.e(LiveRepository.LogTag, "player_error_after_grace msg=$message")
     }
   }
 
@@ -466,8 +468,8 @@ fun LivePlayerScreen(
         info
       }.getOrNull()
     if (danmuInfo == null || danmuInfo.primaryHost.isBlank() || danmuInfo.token.isBlank()) {
-      android.util.Log.e(LiveRepository.LogTag, "danmaku_info_unavailable room=$roomId")
-      android.util.Log.i(LiveRepository.LogTag, "danmaku_state state=Unavailable reason=danmu_info_unavailable")
+      BiliLog.e(LiveRepository.LogTag, "danmaku_info_unavailable room=$roomId")
+      BiliLog.i(LiveRepository.LogTag, "danmaku_state state=Unavailable reason=danmu_info_unavailable")
       // token / host 拿不到时仍允许用户关开一次弹幕触发重试，而不是永久置灰。
       danmakuState = LiveDanmakuState.Unavailable
       return@LaunchedEffect
@@ -495,7 +497,7 @@ fun LivePlayerScreen(
       }
       if (elapsedSec == 10 || elapsedSec == 30 || elapsedSec == 60) {
         val format = player.videoFormat
-        android.util.Log.i(
+        BiliLog.i(
           LiveRepository.LogTag,
           "stats t=${elapsedSec}s pos=${player.currentPosition}ms " +
             "buffered=${player.bufferedPercentage}% rebuffer=$rebufferCount " +

@@ -1,7 +1,8 @@
 package com.kirin.bilitv.ui.featured
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.os.SystemClock
-import android.util.Log
 import android.view.SurfaceView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -252,7 +253,7 @@ internal fun FeaturedInlinePlayer(
           nowMs - lastMoveAtMs > StallDetectMs
       ) {
         stallHandled = true
-        Log.i(
+        BiliLog.i(
           FeaturedInlineLogTag,
           "stall_detected pos=$positionMs buffered=${player.bufferedPercentage} " +
             "cid=${handle.resolvedCidState.value}",
@@ -286,7 +287,7 @@ internal fun FeaturedInlinePlayer(
         endGuardTicks += 1
         if (!endFallbackFired && endGuardTicks >= EndGuardTicks) {
           endFallbackFired = true
-          Log.i(
+          BiliLog.i(
             FeaturedInlineLogTag,
             "end_fallback pos=$positionMs dur=$knownDuration behavior=$completionBehavior",
           )
@@ -373,7 +374,7 @@ internal fun FeaturedInlinePlayer(
        */
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (playWhenReady) return
-        Log.i(
+        BiliLog.i(
           FeaturedInlineLogTag,
           "pause_observed reason=${pauseReasonName(reason)} state=${player.playbackState} " +
             "pos=${player.currentPosition} dur=${player.duration} userPaused=${handle.userPaused}",
@@ -382,7 +383,7 @@ internal fun FeaturedInlinePlayer(
 
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (stateLogCounter.getAndIncrement() < StateLogLimit) {
-          Log.i(
+          BiliLog.i(
             FeaturedInlineLogTag,
             "state_changed state=$playbackState playWhenReady=${player.playWhenReady} " +
               "pos=${player.currentPosition} dur=${player.duration}",
@@ -430,7 +431,7 @@ internal fun FeaturedInlinePlayer(
     val resumePositionMs =
       if (sameVideo) player.currentPosition.coerceAtLeast(0L) else savedProgressMs
     // 取证：每次装载都留一行，事后能确认「暂停前是否发生了换片/重建」。
-    Log.i(
+    BiliLog.i(
       FeaturedInlineLogTag,
       "load_start bvid=${video.bvid} same=$sameVideo userPaused=${handle.userPaused} " +
         "generation=$releaseGeneration pos=$resumePositionMs",
@@ -516,7 +517,7 @@ internal fun FeaturedInlinePlayer(
         }
       }
       if (attempt < LoadMaxAttempts) {
-        Log.i(
+        BiliLog.i(
           FeaturedInlineLogTag,
           "load_retry bvid=${video.bvid} attempt=$attempt/$LoadMaxAttempts err=$lastError",
         )
@@ -524,7 +525,7 @@ internal fun FeaturedInlinePlayer(
       }
     }
     if (!prepared) {
-      Log.i(
+      BiliLog.i(
         FeaturedInlineLogTag,
         "load_failed bvid=${video.bvid} err=$lastError autoSkip=${handle.autoSkipCount}",
       )

@@ -1,12 +1,13 @@
 package com.kirin.bilitv.ui.shell
 
+import com.kirin.bilitv.core.logging.BiliLog
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
@@ -697,7 +698,7 @@ fun BiliTvApp(
       if (video.needsPgcResolve || video.shouldResolvePgcByBvid) {
         pgcResolveInFlight = true
         coroutineScope.launch {
-          Log.i(
+          BiliLog.i(
             "BiliTV",
             "pgc resolve start title=${video.title} season=${video.pgcSeasonId} ep=${video.pgcEpId} " +
               "bvid=${video.bvid} cid=${video.cid} byBvid=${video.shouldResolvePgcByBvid}",
@@ -708,7 +709,7 @@ fun BiliTvApp(
                 .takeIf { it.isNotBlank() }
                 ?.let { bvid -> pgcRepository.resolveSeasonByBvid(bvid) }
           }.onFailure { error ->
-            Log.w(
+            BiliLog.w(
               "BiliTV",
               "pgc resolve failed season=${video.pgcSeasonId} ep=${video.pgcEpId} " +
                 "bvid=${video.bvid} cid=${video.cid}",
@@ -718,7 +719,7 @@ fun BiliTvApp(
           pgcResolveInFlight = false
           val episodes = detail?.episodes.orEmpty()
           if (detail == null || episodes.isEmpty()) {
-            Log.w("BiliTV", "pgc resolve empty title=${video.title}")
+            BiliLog.w("BiliTV", "pgc resolve empty title=${video.title}")
             if (video.needsPgcResolve) {
               Toast.makeText(
                 localizedContext,
@@ -734,7 +735,7 @@ fun BiliTvApp(
           // 2026-12-27：电影一季下有多条 episode 是「原版 / 中文 / 粤配版」等版本，
           // 不能固定播第一集；先让用户选版本，再走原播放链路。
           if (detail.hasMultipleVersions) {
-            Log.i(
+            BiliLog.i(
               "BiliTV",
               "pgc versions title=${detail.title} season=${detail.seasonId} " +
                 "eps=${episodes.joinToString { "${it.epId}:${it.title}" }}",
@@ -753,7 +754,7 @@ fun BiliTvApp(
           val episode = episodes.firstOrNull { it.epId == video.pgcEpId }
             ?: episodes.firstOrNull { video.cid > 0L && it.cid == video.cid }
             ?: episodes.first()
-          Log.i("BiliTV", "pgc resolved title=${video.title} ep=${episode.epId} bvid=${episode.bvid} cid=${episode.cid}")
+          BiliLog.i("BiliTV", "pgc resolved title=${video.title} ep=${episode.epId} bvid=${episode.bvid} cid=${episode.cid}")
           beginPlayback(
             video.withPgcEpisode(detail, episode),
             forceStartPosition = true,

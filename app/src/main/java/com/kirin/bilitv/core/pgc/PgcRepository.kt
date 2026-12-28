@@ -1,6 +1,7 @@
 package com.kirin.bilitv.core.pgc
 
-import android.util.Log
+import com.kirin.bilitv.core.logging.BiliLog
+
 import com.kirin.bilitv.core.auth.WbiKeyRepository
 import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.model.VideoSummary
@@ -79,14 +80,14 @@ internal class PgcRepository(
       runCatching {
         fetchSeasonDetail(mapOf("season_id" to seasonId.toString()))
       }.onFailure { error ->
-        Log.w(LogTag, "season detail by season_id=$seasonId failed", error)
+        BiliLog.w(LogTag, "season detail by season_id=$seasonId failed", error)
       }.getOrNull()?.let { return it }
     }
     if (epId > 0L) {
       runCatching {
         fetchSeasonDetail(mapOf("ep_id" to epId.toString()))
       }.onFailure { error ->
-        Log.w(LogTag, "season detail by ep_id=$epId failed", error)
+        BiliLog.w(LogTag, "season detail by ep_id=$epId failed", error)
       }.getOrNull()?.let { return it }
     }
     return null
@@ -144,7 +145,7 @@ internal class PgcRepository(
     }
     val redirectUrl = root.obj("data")?.string("redirect_url").orEmpty()
     val epId = parsePgcEpIdFromRedirectUrl(redirectUrl) ?: return null
-    Log.i(LogTag, "resolve pgc by bvid=$bvid redirect=$redirectUrl ep_id=$epId")
+    BiliLog.i(LogTag, "resolve pgc by bvid=$bvid redirect=$redirectUrl ep_id=$epId")
     return getSeasonDetail(epId = epId)
   }
 
