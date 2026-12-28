@@ -24,9 +24,6 @@ echo.
 if "%~1"=="" (
   call :build_abi armeabi-v7a
   if errorlevel 1 goto failed
-
-  call :build_abi arm64-v8a
-  if errorlevel 1 goto failed
 ) else (
   call :build_abi "%~1"
   if errorlevel 1 goto failed
@@ -45,6 +42,12 @@ set "TARGET_ABI=%~1"
 if /i not "%TARGET_ABI%"=="armeabi-v7a" if /i not "%TARGET_ABI%"=="arm64-v8a" (
   echo Unsupported release ABI: %TARGET_ABI%
   echo Supported values: armeabi-v7a, arm64-v8a
+  exit /b 1
+)
+
+if /i "%TARGET_ABI%"=="arm64-v8a" (
+  echo arm64-v8a is not enabled in app/build.gradle.kts releaseAbis yet.
+  echo Add arm64-v8a to releaseAbis and make sure all native libraries have 64-bit builds first.
   exit /b 1
 )
 

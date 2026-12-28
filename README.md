@@ -6,7 +6,7 @@ BiliTVNative 是一个面向 Android TV 与 Android 平板的原生 B 站客户�
 
 项目重点不是做一个极简壳，而是在大屏设备上尽量平衡几个实际问题：播放稳定性、TV 遥控器焦点可控性、平板触控效率、弹幕性能、主页视觉质感，以及不同硬件档位下的流畅度。
 
-直播暂缓，不在当前版本范围内。
+直播已内置：直播首页、直播播放与直播弹幕已接入当前版本。发布包当前面向低内存电视只构建 `armeabi-v7a`，同时保留 TV 遥控器与平板触控两套交互路径。
 
 ## 截图
 
@@ -31,13 +31,15 @@ BiliTVNative 是一个面向 Android TV 与 Android 平板的原生 B 站客户�
 - 首页推荐、热门、分区内容流。
 - TV 搜索键盘，以及平板系统输入框；支持搜索建议、搜索历史、结果排序和分页。
 - 动态、历史记录和账号二维码登录。
+- 直播首页、直播播放与直播弹幕。
 - Media3 点播播放器，支持 DASH 播放、进度保存和返回焦点恢复。
 - 默认画质、解码器偏好、倍速、弹幕、快进预览雪碧图。
 - 字节跳动 DanmakuRenderEngine 原生弹幕渲染，避免把高频弹幕做成 Compose 节点。
 - 空降助手，支持跳过片段提示并在进度条上标出跳过范围。
 - 自动播放下一集、自动播放相关推荐、播放完成后自动退出。
 - 播放退出二次确认、应用退出二次确认。
-- 简体中文、香港繁体、台湾繁体界面和动态标题转换。
+- 简体中文界面（1.3.33 起已移除焦点自动确认、简繁切换和繁体资源）。
+- 应用内更新：NAS 主源 → gh-proxy 加速 → GitHub Release 备用源；更新包校验 SHA-256、包名、版本号、minSdk 与签名一致。
 - Android TV launcher 图标和 TV 横幅。
 
 ## TV 与平板支持
@@ -110,11 +112,7 @@ Android 13 及以上设备可以在精致档中单独开启实验液态玻璃控
 
 ## 设置分组
 
-设置页按使用语义分成三组：
-
-- 播放设置：默认画质、解码器、快进预览、空降助手、退出确认、自动连播、自动推荐、播放完成退出、显示时间、迷你进度条。
-- UI/UX：效果档位、液态玻璃、主页主题、切换时自动确认、切换时自动刷新。
-- 系统设置：清理缓存、语言。
+设置页分为常驻的设置项与可展开的高级设置项，覆盖默认画质、自动连播策略、效果档位、主页主题、解码器、快进预览雪碧图、空降助手、退出二次确认、精选播完行为、液态玻璃卡片、播完回首页、关于与更新和清除缓存等。1.3.33 起设置中不再提供“焦点自动确认”“切换时自动刷新”和简繁切换开关。
 
 首页分区开关独立显示在右侧，至少保留一个分区。
 
@@ -132,26 +130,62 @@ Debug 构建：
 .\gradlew.bat :app:assembleDebug
 ```
 
-同时构建 TV 常用的 `armeabi-v7a` 和现代平板/电视常用的 `arm64-v8a` Release：
+当前发布只启用 `armeabi-v7a`。默认构建该 ABI：
 
 ```powershell
 .\build-release.bat
 ```
 
-只构建单个 ABI：
+如果要启用 `arm64-v8a`，需要先把 `arm64-v8a` 加入 `app/build.gradle.kts` 的 `releaseAbis`，并确认所有原生 so 都有 64 位产物；在完成前，显式传入 `arm64-v8a` 会直接给出提示并退出，避免构建到一半失败。
 
-```powershell
-.\build-release.bat armeabi-v7a
-.\build-release.bat arm64-v8a
-```
-
-Release APK 会保存在：
+Release APK 默认保存在：
 
 ```text
-%USERPROFILE%\.gradle\bilitv-native-build\release-apks\
+%USERPROFILE%\.gradle\bilitv-native-build\release-apks\BiliTVNative-armeabi-v7a-release.apk
 ```
 
-对应文件名为 `BiliTVNative-armeabi-v7a-release.apk` 和 `BiliTVNative-arm64-v8a-release.apk`。Release 已启用 R8、资源裁剪、语言资源过滤和保守 Baseline Profile。
+Release 已启用 R8、资源裁剪、语言资源过滤和保守 Baseline Profile。
+
+### 发布签名
+
+发布签名不再使用 Android 默认的 debug 签名配置，而是从仓库外的 `签名密钥/keystore.properties` 读取（可用环境变量 `BILITV_KEYSTORE_PROPERTIES` 指定其他位置，该文件已被 `.gitignore` 排除）。当前密钥证书 SHA-256 为：
+
+```text
+4D:3B:EF:FB:42:85:64:87:0E:A8:DC:DD:41:C1:A2:B6:42:2F:18:D1:48:8E:9B:20:D1:D4:7C:5D:01:3B:CF:E5
+```
+
+该证书与 1.3.33 及更早安装包一致，因此后续版本可以继续覆盖安装并保留登录、历史、进度和设置。**此密钥与证书不可重新生成**：一旦更换，已安装用户无法通过应用内更新覆盖安装，只能卸载重装并丢失本地数据。请把 `<local-keystore-dir>\` 中的 keystore 与 `keystore.properties` 一起做好离线备份。
+
+## 仓库与发布
+
+- 源码镜像：<https://github.com/mmyy1793890844/bilitv-native/tree/source>
+- GitHub Release 更新源：<https://github.com/mmyy1793890844/bilitv-native/releases>
+- 应用内更新顺序：NAS 主源（`http://192.0.2.10:8899/bilitv/update.json`）→ gh-proxy 加速 → GitHub 原站
+- 本地 Git 约定：`origin` 仍指向原上游仓库；自己的仓库使用 `mine` 远端，`main` 推送到 `source` 分支，发布提交打 `v<versionName>` tag。
+
+一次完整发版的顺序：
+
+1. 修改 `app/build.gradle.kts` 中的 `versionCode` / `versionName`，并在 `DEVELOPMENT_PROGRESS.md` 记录变更。
+2. 运行 `.\gradlew.bat :app:testDebugUnitTest` 与真机回归验收。
+3. 运行 `.\build-release.bat`，把产物复制到 `release\<日期>_<说明>_<版本>\`，同时更新该目录的 `update.json`。
+4. 上传 NAS 并回读校验（沿用 `upload_nas_*.py` 流程）。
+5. 上传 GitHub Release 并自动回读 APK 的 SHA-256 与 `releases/latest/download/update.json`：
+
+```powershell
+.\tools\publish-github-release.ps1 -ReleaseDir "<local-release-dir>\<版本目录>"
+```
+
+6. 提交源码并打 tag、推送到自己的仓库：
+
+```powershell
+git add -A
+git commit -m "release: BiliTV Native <versionName> (code <versionCode>)"
+git tag -a v<versionName> -m "BiliTV Native <versionName> (versionCode <versionCode>)"
+git push mine main:source
+git push mine v<versionName>
+```
+
+`tools\publish-github-release.ps1` 会读取环境变量 `GITHUB_TOKEN` / `GH_TOKEN`，未设置时读取本机现有的 GitHub 凭据文件；不会把 token 写入仓库。
 
 ## 技术栈
 
@@ -168,7 +202,6 @@ Release APK 会保存在：
 | Kotlin Coroutines | 异步任务 | https://github.com/Kotlin/kotlinx.coroutines |
 | kotlinx.serialization | JSON 解析 | https://github.com/Kotlin/kotlinx.serialization |
 | DanmakuRenderEngine | 原生弹幕渲染 | https://github.com/bytedance/DanmakuRenderEngine |
-| OpenCC4J | 简繁转换 | https://github.com/houbb/opencc4j |
 | AndroidLiquidGlass / Backdrop | Android 13+ 实验液态玻璃控件 | https://github.com/Kyant0/AndroidLiquidGlass |
 | ZXing | 二维码生成 | https://github.com/zxing/zxing |
 

@@ -28,6 +28,8 @@ captures/
 # Local signing material
 *.jks
 *.keystore
+*.p12
+keystore.properties
 
 # Logs / crash dumps
 *.log
