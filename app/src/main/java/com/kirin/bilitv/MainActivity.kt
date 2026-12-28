@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import com.kirin.bilitv.core.app.AppBackgroundRelease
 import com.kirin.bilitv.ui.shell.BiliTvApp
 import com.kirin.bilitv.ui.theme.BiliTvTheme
@@ -24,6 +26,14 @@ class MainActivity : ComponentActivity() {
     // T-28 Z0：首帧前把持久化设置塞进内存快照，主题色/效果档位一次到位，不再读回后跳变。
     appContainer.appSettingsStore.snapshotBlocking()
     setContent {
+      // 1.3.30：关闭系统内容捕获（小T助手等读取屏幕文本的通道），焦点移动时不再构建/上报 ContentCapture 事件树。
+      val rootView = LocalView.current
+      DisposableEffect(rootView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          rootView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        }
+        onDispose {}
+      }
       BiliTvTheme {
         BiliTvApp(
           videoRepository = appContainer.videoRepository,
@@ -104,3 +114,4 @@ class MainActivity : ComponentActivity() {
     }
   }
 }
+

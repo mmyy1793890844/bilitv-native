@@ -1,6 +1,5 @@
 package com.kirin.bilitv.core.settings
 
-import com.kirin.bilitv.core.i18n.ChineseTextVariant
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
@@ -62,7 +61,6 @@ enum class HomeThemeVariant(val key: String) {
 data class AppSettings(
   val visualPerformanceMode: AppVisualPerformanceMode = AppVisualPerformanceMode.Balanced,
   val homeThemeVariant: HomeThemeVariant = HomeThemeVariant.Pink,
-  val chineseTextVariant: ChineseTextVariant = ChineseTextVariant.Simplified,
   val playbackQualityPreference: PlaybackQualityPreference = PlaybackQualityPreference.Highest,
   val playbackCodecPreference: PlaybackCodecPreference = PlaybackCodecPreference.Auto,
   val featuredCompletionBehavior: FeaturedCompletionBehavior = FeaturedCompletionBehavior.AutoNext,
@@ -77,8 +75,6 @@ data class AppSettings(
   val autoReturnHomeOnCompletion: Boolean = false,
   val showClock: Boolean = true,
   val showMiniProgressBar: Boolean = true,
-  val autoConfirmOnFocus: Boolean = false,
-  val autoRefreshOnSwitch: Boolean = false,
   val liquidGlassCardsEnabled: Boolean = false,
   val enabledHomeSections: Set<HomeSection> = HomeSection.DefaultOrder.toSet(),
 ) {

@@ -232,6 +232,10 @@ fun PlayerScreen(
   var skippedAirJumpIds by remember { mutableStateOf(emptySet<String>()) }
   var lastAirJumpPositionMs by remember { mutableLongStateOf(0L) }
   var controlsVisible by remember { mutableStateOf(false) }
+  // 控件层每次重新亮起或发生交互时刷新单调时钟与 tick，自动隐藏按「最后一次操作后 4000ms」计时；
+  // 避免左右移动焦点时只改 focusedControl、不重启旧协程，导致 4s 到点仍把正在操作的控制栏收掉。
+  var controlsTick by remember { mutableIntStateOf(0) }
+  var controlsShownAtMs by remember { mutableLongStateOf(0L) }
   val overlayFocusStateHolder = remember { PlayerOverlayFocusStateHolder() }
   var progressFocused by overlayFocusStateHolder.progressFocusedState
   var focusedControl by overlayFocusStateHolder.focusedControlState
@@ -517,6 +521,8 @@ fun PlayerScreen(
 	      overlayFocusStateHolder.resetPrimaryControlFocus()
 	    }
 	    controlsVisible = true
+	    controlsShownAtMs = SystemClock.elapsedRealtime()
+	    controlsTick += 1
 	    runCatching { controlsFocusRequester.requestFocus() }
 	  }
 
@@ -1950,11 +1956,13 @@ fun PlayerScreen(
     runCatching { controlsFocusRequester.requestFocus() }
   }
 
-  LaunchedEffect(controlsVisible, playerState, activePanel, previewPositionMs, playbackPaused, touchSeekActive) {
+  LaunchedEffect(controlsVisible, playerState, activePanel, previewPositionMs, playbackPaused, touchSeekActive, controlsTick) {
     if (controlsVisible && playerState is PlayerScreenState.Ready) {
       runCatching { controlsFocusRequester.requestFocus() }
       if (!playbackPaused && !touchSeekActive) {
-        delay(BiliMotion.PlayerControlsAutoHideMs)
+        val remainingMs = (controlsShownAtMs + BiliMotion.PlayerControlsAutoHideMs - SystemClock.elapsedRealtime())
+          .coerceIn(0L, BiliMotion.PlayerControlsAutoHideMs)
+        delay(remainingMs)
         if (activePanel == PlayerPanel.None && previewPositionMs == null && !playbackPaused && !touchSeekActive) {
           controlsVisible = false
         }
@@ -2097,6 +2105,10 @@ fun PlayerScreen(
             // Phase 2：OK 键语义唯一——控制层激活当前焦点项；视频区切换播放/暂停。
             if (controlsVisible || activePanel != PlayerPanel.None || previewPositionMs != null) {
               activateFocusedOverlay()
+              // 点赞/收藏等不改变控件显隐的点击，也要按“刚操作过”重新计时 4s。
+              if (controlsVisible && activePanel == PlayerPanel.None && previewPositionMs == null) {
+                showControls()
+              }
             } else {
               togglePlayback()
             }
@@ -2154,7 +2166,10 @@ fun PlayerScreen(
           Key.DirectionUp -> {
             when {
               activePanel != PlayerPanel.None -> changePanelFocus(-1)
-	              controlsVisible && !progressFocused -> overlayFocusStateHolder.focusProgress()
+              controlsVisible && !progressFocused -> {
+                overlayFocusStateHolder.focusProgress()
+                showControls()
+              }
               else -> Unit
             }
             true
@@ -2162,7 +2177,10 @@ fun PlayerScreen(
           Key.DirectionDown -> {
             when {
               activePanel != PlayerPanel.None -> changePanelFocus(1)
-	              playbackPaused && controlsVisible && progressFocused -> overlayFocusStateHolder.clearProgressFocus()
+	              playbackPaused && controlsVisible && progressFocused -> {
+	                overlayFocusStateHolder.clearProgressFocus()
+	                showControls()
+	              }
               else -> toggleControlsFromRemoteMenu()
             }
             true

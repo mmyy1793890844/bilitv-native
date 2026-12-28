@@ -366,7 +366,6 @@ private val SettingsAboutLibraries = listOf(
     R.string.settings_about_library_danmaku_render_engine,
     "https://github.com/bytedance/DanmakuRenderEngine",
   ),
-  SettingsAboutLibrary("OpenCC4J", R.string.settings_about_library_opencc4j, "https://github.com/houbb/opencc4j"),
   SettingsAboutLibrary(
     "AndroidLiquidGlass / Backdrop",
     R.string.settings_about_library_liquid_glass,

@@ -8,6 +8,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
+data class SearchVideoPage(
+  val videos: List<VideoSummary>,
+  val hasMore: Boolean,
+)
+
 internal class SearchVideoRepository(
   private val apiClient: BiliApiClient,
   private val wbiKeyRepository: WbiKeyRepository,
@@ -18,16 +23,16 @@ internal class SearchVideoRepository(
     keyword: String,
     page: Int,
     order: String,
-  ): List<VideoSummary> {
-    if (keyword.isBlank()) return emptyList()
+  ): SearchVideoPage {
+    if (keyword.isBlank()) return SearchVideoPage(emptyList(), hasMore = false)
 
     val sessData = sessionStore.sessData.first()
-    val keys = wbiKeyRepository.ensureKeys(sessData)
+    val keys = runCatching { wbiKeyRepository.ensureKeys(sessData) }.getOrNull()
     val params = mutableMapOf(
       "keyword" to keyword,
       "search_type" to "video",
       "page" to page.toString(),
-      "pagesize" to "20",
+      "pagesize" to SearchPageSize.toString(),
       "order" to order,
     )
 
@@ -37,14 +42,14 @@ internal class SearchVideoRepository(
       params
     }
 
-    val result = runCatching {
+    val resultPage = runCatching {
       val signedRoot = apiClient.getJson(
         url = BiliApiEndpoints.Search,
         params = signedParams,
         sessData = sessData,
       ).rootObject()
       signedRoot.requireBiliCodeOk("search")
-      signedRoot.searchResultOrNull()
+      signedRoot.searchPageOrNull(page)
     }.getOrNull()
       ?: runCatching {
         val unsignedRoot = apiClient.getJson(
@@ -52,92 +57,11 @@ internal class SearchVideoRepository(
           params = params,
         ).rootObject()
         unsignedRoot.requireBiliCodeOk("search fallback")
-        unsignedRoot.searchResultOrNull()
+        unsignedRoot.searchPageOrNull(page)
       }.getOrNull()
-      ?: return emptyList()
+      ?: return SearchVideoPage(emptyList(), hasMore = false)
 
-    return result
-      .mapNotNull { it.asObjectOrNull() }
-      .filter { it.string("bvid").isNotBlank() }
-      .map(VideoSummaryMappers::fromSearch)
-      .let { videos ->
-        // 2026-11-28：电影/番剧属于 PGC 媒体库，`search_type=video` 永远搜不到，
-        // 之前表现为「搜电影名字没结果」。首页追加 PGC 媒体搜索并排在最前面。
-        val pgc = if (page == 1) {
-          runCatching { searchPgc(keyword, order) }.getOrElse { emptyList() }
-        } else {
-          emptyList()
-        }
-        pgc.take(PgcMaxResults) + videos
-      }
-  }
-
-  /**
-   * PGC 媒体搜索：`media_ft` 覆盖电影/电视剧/纪录片/综艺，`media_bangumi` 覆盖番剧/国创。
-   * 返回条目没有 bvid，用 season_id 作为引用，点开时由 PgcRepository 解析正片。
-   */
-  private suspend fun searchPgc(keyword: String, order: String): List<VideoSummary> {
-    val sessData = sessionStore.sessData.first()
-    val keys = runCatching { wbiKeyRepository.ensureKeys(sessData) }.getOrNull()
-    val collected = mutableListOf<VideoSummary>()
-
-    for (searchType in listOf("media_ft", "media_bangumi")) {
-      val params = mutableMapOf(
-        "keyword" to keyword,
-        "search_type" to searchType,
-        "page" to "1",
-        "pagesize" to PgcPageSize.toString(),
-        "order" to order,
-      )
-      val signedParams = if (keys != null) {
-        wbiSigner.sign(params, keys.imgKey, keys.subKey)
-      } else {
-        params
-      }
-      val root = runCatching {
-        apiClient.getJson(
-          url = BiliApiEndpoints.Search,
-          params = signedParams,
-          sessData = sessData,
-        ).rootObject()
-      }.getOrNull() ?: continue
-      if (root.int("code") != 0) continue
-
-      val rows = root.obj("data")?.get("result") as? JsonArray ?: continue
-      collected += rows
-        .mapNotNull { it.asObjectOrNull() }
-        .mapNotNull { item ->
-          val seasonId = item.long("season_id")
-          if (seasonId <= 0L) return@mapNotNull null
-          val title = item.string("title").replace(HtmlTagRegex, "").trim()
-          if (title.isBlank()) return@mapNotNull null
-          VideoSummary(
-            bvid = "",
-            title = title,
-            pic = normalizePic(item.string("cover")),
-            ownerName = item.string("index_show").ifBlank { item.string("styles") },
-            ownerFace = "",
-            ownerMid = 0L,
-            view = BiliNumberParser.toInt(item["play"]),
-            danmaku = BiliNumberParser.toInt(item["danmaku"]),
-            duration = 0,
-            pubdate = item.long("pubtime"),
-            badge = item.string("badge").ifBlank { if (searchType == "media_ft") "影视" else "番剧" },
-            singleBackExit = true,
-            pgcSeasonId = seasonId,
-          )
-        }
-    }
-
-    return collected.distinctBy { video -> video.pgcSeasonId }
-  }
-
-  private fun normalizePic(url: String): String {
-    return when {
-      url.startsWith("//") -> "https:$url"
-      url.startsWith("http://") -> "https://${url.removePrefix("http://")}"
-      else -> url
-    }
+    return resultPage
   }
 
   suspend fun getSearchSuggestions(keyword: String): List<String> {
@@ -184,14 +108,33 @@ internal class SearchVideoRepository(
       .take(limit)
   }
 
-  private fun JsonObject.searchResultOrNull(): JsonArray? {
-    return obj("data")?.get("result") as? JsonArray
+  private fun JsonObject.searchPageOrNull(page: Int): SearchVideoPage? {
+    val data = obj("data") ?: return null
+    val rows = data["result"] as? JsonArray ?: return null
+    val rawItems = rows.mapNotNull { it.asObjectOrNull() }
+    val videos = rawItems
+      .filter { it.string("bvid").isNotBlank() }
+      .map(VideoSummaryMappers::fromSearch)
+
+    // 1.3.33 根因修复：`search_type=video` 的原始结果会混入 type=ketang 等没有 bvid 的课程卡片。
+    // 之前拿过滤后的 videos.size(18) < pagesize(20) 判断"已到底"，导致搜 AI 第一页就显示
+    // "已显示全部 18 条"；现按接口分页元数据 numPages / next 判断是否还有下一页。
+    // PGC 影视结果由 SearchViewModel.loadPgcResults 单独拉取，不再混入 UGC 计数。
+    val numPages = data.int("numPages")
+    val nextPage = data.int("next")
+    val hasMore = when {
+      numPages > 0 -> page < numPages
+      nextPage > 0 -> nextPage > page
+      else -> rawItems.size >= SearchPageSize
+    }
+    return SearchVideoPage(
+      videos = videos,
+      hasMore = hasMore && rawItems.isNotEmpty(),
+    )
   }
 
   private companion object {
-    const val PgcPageSize = 6
-    const val PgcMaxResults = 8
-    val HtmlTagRegex = Regex("<[^>]*>")
+    const val SearchPageSize = 20
   }
 
 }

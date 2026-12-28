@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import com.kirin.bilitv.core.i18n.ChineseTextVariant
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
@@ -29,7 +28,6 @@ class AppSettingsStore(private val context: Context) {
 
   /** 预热：把持久化设置读一次塞进内存快照，供首帧直接用（不阻塞首屏渲染）。 */
   suspend fun warmUp() {
-    migrateChineseVariantIfNeeded()
     cachedSnapshot.set(settings.first())
   }
 
@@ -41,22 +39,8 @@ class AppSettingsStore(private val context: Context) {
   fun snapshotBlocking(): AppSettings =
     cachedSnapshot.get()
       ?: kotlinx.coroutines.runBlocking {
-        migrateChineseVariantIfNeeded()
         settings.first()
       }.also { cachedSnapshot.set(it) }
-
-  /**
-   * B3/B9：旧版本可能保留了“繁体”语言设置，导致界面资源仍走 zh-rTW/rHK。
-   * 只做一次迁移，把已有安装切回简体；迁移标记落盘后，用户以后主动选择繁体仍有效。
-   */
-  private suspend fun migrateChineseVariantIfNeeded() {
-    context.biliDataStore.edit { preferences ->
-      if (preferences[Keys.ChineseVariantMigrated] != true) {
-        preferences[Keys.ChineseTextVariant] = ChineseTextVariant.Simplified.key
-        preferences[Keys.ChineseVariantMigrated] = true
-      }
-    }
-  }
 
   val settings: Flow<AppSettings> = context.biliDataStore.data.map { preferences ->
     // vc143：顶部栏固定 5 项，直播来自旧版本从未持久化过的 key，这里强制补上，
@@ -68,8 +52,6 @@ class AppSettingsStore(private val context: Context) {
       ?.plus(HomeSection.Live)
       ?: HomeSection.DefaultOrder.toSet()
 
-    val autoConfirmOnFocus = preferences[Keys.AutoConfirmOnFocus] ?: false
-    val autoRefreshOnSwitch = autoConfirmOnFocus && (preferences[Keys.AutoRefreshOnSwitch] ?: false)
     val liquidGlassCardsEnabled = supportsLiquidGlassCards() && (preferences[Keys.LiquidGlassCardsEnabled] ?: false)
 
     val visualPerformanceMode = preferences[Keys.VisualPerformanceMode]
@@ -83,8 +65,6 @@ class AppSettingsStore(private val context: Context) {
     AppSettings(
       visualPerformanceMode = visualPerformanceMode,
       homeThemeVariant = HomeThemeVariant.fromKey(preferences[Keys.HomeThemeVariant]),
-      // 只保留简体：旧版本残留的繁体偏好一律忽略，不再做简繁转换。
-      chineseTextVariant = ChineseTextVariant.Simplified,
       playbackQualityPreference = PlaybackQualityPreference.fromKey(preferences[Keys.PlaybackQualityPreference]),
       playbackCodecPreference = PlaybackCodecPreference.fromKey(preferences[Keys.PlaybackCodecPreference]),
       featuredCompletionBehavior = FeaturedCompletionBehavior.fromKey(preferences[Keys.FeaturedCompletionBehavior]),
@@ -101,8 +81,6 @@ class AppSettingsStore(private val context: Context) {
       autoReturnHomeOnCompletion = preferences[Keys.AutoReturnHomeOnCompletion] ?: false,
       showClock = preferences[Keys.ShowClock] ?: true,
       showMiniProgressBar = preferences[Keys.ShowMiniProgressBar] ?: true,
-      autoConfirmOnFocus = autoConfirmOnFocus,
-      autoRefreshOnSwitch = autoRefreshOnSwitch,
       liquidGlassCardsEnabled = liquidGlassCardsEnabled,
       enabledHomeSections = enabledSections,
     )
@@ -122,12 +100,6 @@ class AppSettingsStore(private val context: Context) {
   suspend fun setHomeThemeVariant(variant: HomeThemeVariant) {
     context.biliDataStore.edit { preferences ->
       preferences[Keys.HomeThemeVariant] = variant.key
-    }
-  }
-
-  suspend fun setChineseTextVariant(variant: ChineseTextVariant) {
-    context.biliDataStore.edit { preferences ->
-      preferences[Keys.ChineseTextVariant] = variant.key
     }
   }
 
@@ -206,21 +178,6 @@ class AppSettingsStore(private val context: Context) {
     }
   }
 
-  suspend fun setAutoConfirmOnFocus(enabled: Boolean) {
-    context.biliDataStore.edit { preferences ->
-      preferences[Keys.AutoConfirmOnFocus] = enabled
-      if (!enabled) {
-        preferences[Keys.AutoRefreshOnSwitch] = false
-      }
-    }
-  }
-
-  suspend fun setAutoRefreshOnSwitch(enabled: Boolean) {
-    context.biliDataStore.edit { preferences ->
-      preferences[Keys.AutoRefreshOnSwitch] = enabled && (preferences[Keys.AutoConfirmOnFocus] ?: false)
-    }
-  }
-
   suspend fun setLiquidGlassCardsEnabled(enabled: Boolean) {
     context.biliDataStore.edit { preferences ->
       preferences[Keys.LiquidGlassCardsEnabled] = enabled && supportsLiquidGlassCards()
@@ -254,8 +211,6 @@ class AppSettingsStore(private val context: Context) {
     val LowSpecMode = booleanPreferencesKey("low_spec_mode")
     val VisualPerformanceMode = stringPreferencesKey("visual_performance_mode")
     val HomeThemeVariant = stringPreferencesKey("home_theme_variant")
-    val ChineseTextVariant = stringPreferencesKey("chinese_text_variant")
-    val ChineseVariantMigrated = booleanPreferencesKey("chinese_variant_migrated_v57")
     val PlaybackQualityPreference = stringPreferencesKey("playback_quality_preference")
     val PlaybackCodecPreference = stringPreferencesKey("playback_codec_preference")
     val SeekPreviewSpritesEnabled = booleanPreferencesKey("seek_preview_sprites_enabled")
@@ -268,8 +223,6 @@ class AppSettingsStore(private val context: Context) {
     val CompletionCountdownSeconds = androidx.datastore.preferences.core.intPreferencesKey("pre_end_prompt_lead_seconds")
     val ShowClock = booleanPreferencesKey("show_clock")
     val ShowMiniProgressBar = booleanPreferencesKey("show_mini_progress_bar")
-    val AutoConfirmOnFocus = booleanPreferencesKey("auto_confirm_on_focus")
-    val AutoRefreshOnSwitch = booleanPreferencesKey("auto_refresh_on_switch")
     val LiquidGlassCardsEnabled = booleanPreferencesKey("liquid_glass_cards_enabled")
     val EnabledHomeSections = stringSetPreferencesKey("enabled_home_sections")
     val FeaturedCompletionBehavior = stringPreferencesKey("featured_completion_behavior")

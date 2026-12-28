@@ -57,12 +57,6 @@ internal class RecommendViewModel(
     }
   }
 
-  fun previewSection(section: HomeSection) {
-    if (!section.isVisible()) return
-
-    _viewState.value = _viewState.value.copy(selectedSectionKey = section.key)
-  }
-
   fun activateSection(section: HomeSection) {
     if (!section.isVisible()) return
 

@@ -21,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,7 +40,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kirin.bilitv.BuildConfig
 import com.kirin.bilitv.R
-import com.kirin.bilitv.core.i18n.ChineseTextVariant
 import com.kirin.bilitv.core.model.HomeSection
 import com.kirin.bilitv.core.player.CodecCapabilityProbe
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
@@ -71,7 +68,6 @@ private enum class SettingGroup(val label: String, val hint: String) {
   PlaybackAdvanced("高级 · 播放", "解码、预览与片尾行为"),
   InterfaceAdvanced("高级 · 界面与交互", "显示、自动化与辅助"),
   Storage("高级 · 存储", "缓存占用与清理"),
-  Developer("开发者", "版本号连按 5 次解锁"),
 }
 
 private enum class SettingItem(
@@ -87,7 +83,7 @@ private enum class SettingItem(
   Clock(SettingGroup.Common, "显示时间", R.drawable.ic_player_calendar, "在页面顶部右侧显示当前时间与星期。"),
   MiniProgress(SettingGroup.Common, "迷你进度条", R.drawable.ic_player_duration, "在播放卡片底部显示上次看到的进度，继续观看更直观。"),
   HomeSections(SettingGroup.Common, "首页分区", R.drawable.ic_player_playlist, "选择首页顶部显示哪些分区；关闭的分区仍可从侧栏或搜索进入。"),
-  About(SettingGroup.Common, "关于与更新", R.drawable.ic_player_settings, "查看当前版本、检查应用更新；版本号连按 5 次可开启开发者选项。"),
+  About(SettingGroup.Common, "关于与更新", R.drawable.ic_player_settings, "查看当前版本、检查应用更新与更新日志。"),
 
   Codec(SettingGroup.PlaybackAdvanced, "解码器", R.drawable.ic_player_settings, "决定播放器优先使用的视频解码方式；自动会按片源与本机硬解能力挑选。"),
   SeekSprites(SettingGroup.PlaybackAdvanced, "快进预览雪碧图", R.drawable.ic_player_speed, "拖动进度条时显示画面缩略图；关闭可省流量、减少解码压力。"),
@@ -97,12 +93,8 @@ private enum class SettingItem(
 
   LiquidGlass(SettingGroup.InterfaceAdvanced, "液态玻璃卡片", R.drawable.ic_player_speed_boost, "高级档位下为卡片增加实时模糊玻璃质感，仅推荐机型开启。"),
   AutoReturnHome(SettingGroup.InterfaceAdvanced, "播完回首页", R.drawable.ic_player_refresh, "自动连播判定播完后，直接回到推荐首页而不是停在片尾。"),
-  AutoConfirm(SettingGroup.InterfaceAdvanced, "焦点自动确认", R.drawable.ic_player_play, "焦点落到侧栏项或分区标签就立即切换；关闭后需要按确认键，防误触。"),
-  AutoRefresh(SettingGroup.InterfaceAdvanced, "切换自动刷新", R.drawable.ic_player_refresh, "每次切回页面时自动刷新内容；仅在开启「焦点自动确认」时生效。"),
 
   Cache(SettingGroup.Storage, "清除缓存", R.drawable.ic_player_refresh, "清理封面缩略图、播放器缓冲与临时文件，不会退出登录或删除片单。"),
-
-  Language(SettingGroup.Developer, "简繁转换", R.drawable.ic_player_subtitles, "把界面与视频标题在简体、香港繁体、台湾繁体之间转换。"),
 }
 
 private val CommonSettingItems = SettingItem.entries.filter { it.group == SettingGroup.Common }
@@ -130,7 +122,6 @@ fun V3SettingsScreen(
   liquidGlassCardsSupported: Boolean,
   onLiquidGlassCardsEnabledChange: (Boolean) -> Unit,
   onHomeThemeVariantChange: (HomeThemeVariant) -> Unit,
-  onChineseTextVariantChange: (ChineseTextVariant) -> Unit,
   onClearCache: () -> Unit,
   onSeekPreviewSpritesEnabledChange: (Boolean) -> Unit,
   onPlaybackQualityPreferenceChange: (PlaybackQualityPreference) -> Unit,
@@ -143,8 +134,6 @@ fun V3SettingsScreen(
   onAutoReturnHomeOnCompletionChange: (Boolean) -> Unit,
   onShowClockChange: (Boolean) -> Unit,
   onShowMiniProgressBarChange: (Boolean) -> Unit,
-  onAutoConfirmOnFocusChange: (Boolean) -> Unit,
-  onAutoRefreshOnSwitchChange: (Boolean) -> Unit,
   onHomeSectionEnabledChange: (HomeSection, Boolean) -> Unit,
   onCheckUpdate: () -> Unit,
   updateRowValue: String,
@@ -154,15 +143,9 @@ fun V3SettingsScreen(
   val advancedHeaderRequester = remember { FocusRequester() }
   val detailFirstRequester = remember { FocusRequester() }
   val coroutineScope = rememberCoroutineScope()
-  val context = LocalContext.current
-  val devPrefs = remember(context) {
-    context.getSharedPreferences("v3_settings_prefs", android.content.Context.MODE_PRIVATE)
-  }
   var selected by remember { mutableStateOf(SettingItem.Quality) }
-  // Phase 2 设置页三层精简：常用固定 8 项；高级默认折叠；开发者需「关于与更新」里版本号连按 5 次解锁。
+  // Phase 2 设置页三层精简：常用固定 8 项；高级默认折叠。
   var advancedExpanded by remember { mutableStateOf(false) }
-  var devUnlocked by remember { mutableStateOf(devPrefs.getBoolean("dev_unlocked", false)) }
-  var versionTapCount by remember { mutableIntStateOf(0) }
 
   fun focusRow(item: SettingItem): Boolean {
     val requester = if (item == SettingItem.Quality) firstItemFocusRequester else rowRequesters.getValue(item)
@@ -171,27 +154,8 @@ fun V3SettingsScreen(
 
   fun setAdvancedExpanded(expanded: Boolean) {
     advancedExpanded = expanded
-    if (!expanded && selected.group != SettingGroup.Common && selected.group != SettingGroup.Developer) {
+    if (!expanded && selected.group != SettingGroup.Common) {
       selected = SettingItem.Quality
-    }
-  }
-
-  fun onVersionTapped() {
-    if (devUnlocked) {
-      selected = SettingItem.Language
-      return
-    }
-    versionTapCount += 1
-    if (versionTapCount >= 5) {
-      devUnlocked = true
-      devPrefs.edit().putBoolean("dev_unlocked", true).apply()
-      selected = SettingItem.Language
-      android.widget.Toast.makeText(context, "开发者选项已开启", android.widget.Toast.LENGTH_SHORT).show()
-      coroutineScope.launch {
-        withFrameNanos { }
-        withFrameNanos { }
-        runCatching { rowRequesters.getValue(SettingItem.Language).requestFocus() }
-      }
     }
   }
 
@@ -366,28 +330,6 @@ fun V3SettingsScreen(
                   onSelected = { selected = item },
                 )
               }
-            }
-          }
-          if (devUnlocked) {
-            Spacer(Modifier.height(7.dp))
-            SettingsGroupHeader(SettingGroup.Developer)
-            SettingItem.entries.filter { it.group == SettingGroup.Developer }.forEach { item ->
-              SettingListRow(
-                item = item,
-                active = item == selected,
-                settings = settings,
-                cacheSizeText = cacheSizeText,
-                updateRowValue = updateRowValue,
-                focusRequester = rowRequesters.getValue(item),
-                onMoveLeftToNav = onMoveLeftToNav,
-                onRequestDetail = {
-                  coroutineScope.launch {
-                    withFrameNanos { }
-                    runCatching { detailFirstRequester.requestFocus() }
-                  }
-                },
-                onSelected = { selected = item },
-              )
             }
           }
         }
@@ -623,22 +565,6 @@ fun V3SettingsScreen(
               Spacer(Modifier.height(8.dp))
               V3InfoNote("主题切换后首页背景与玻璃卡片氛围色立即跟随；侧栏与粉色识别保持 V3 统一风格。")
             }
-            SettingItem.Language -> {
-              OptionsGrid(
-                options = listOf(
-                  OptionSpec(ChineseTextVariant.Simplified.key, "简体中文", "默认 · 中国大陆简体"),
-                  OptionSpec(ChineseTextVariant.HongKong.key, "繁體中文（香港）", "香港常用字 / 用词转换"),
-                  OptionSpec(ChineseTextVariant.Taiwan.key, "繁體中文（台灣）", "台湾常用字 / 用词转换"),
-                ),
-                selectedKey = settings.chineseTextVariant.key,
-                firstRequester = detailFirstRequester,
-                onSelect = { key ->
-                  onChineseTextVariantChange(ChineseTextVariant.fromKey(key))
-                },
-              )
-              Spacer(Modifier.height(8.dp))
-              V3InfoNote("转换作用于界面文案和视频标题；原始人名、番剧官方译名可能保留原文。")
-            }
             SettingItem.Clock -> ToggleDetail(
               checked = settings.showClock,
               firstRequester = detailFirstRequester,
@@ -657,26 +583,6 @@ fun V3SettingsScreen(
               extraNote = "开启后，自动连播判定整条播完会回到推荐首页；单集/列表循环模式不受影响。",
               onToggle = onAutoReturnHomeOnCompletionChange,
             )
-            SettingItem.AutoConfirm -> ToggleDetail(
-              checked = settings.autoConfirmOnFocus,
-              firstRequester = detailFirstRequester,
-              extraNote = "开启后，焦点落到侧栏项或顶部标签立即换页/换分区；关闭则必须按确认键，更防误触。",
-              onToggle = onAutoConfirmOnFocusChange,
-            )
-            SettingItem.AutoRefresh -> {
-              val clickable = settings.autoConfirmOnFocus
-              ToggleDetail(
-                checked = settings.autoRefreshOnSwitch && clickable,
-                firstRequester = detailFirstRequester,
-                extraNote = if (clickable) {
-                  "当前已开启：每次切回推荐 / 热门 / 分区时自动换一批内容。从播放返回不会刷新，焦点也不会丢。"
-                } else {
-                  "需要先开启「焦点自动确认」才能生效；否则切页不自动跳转，刷新开关无意义。"
-                },
-                onToggle = onAutoRefreshOnSwitchChange,
-                enabledForClick = clickable,
-              )
-            }
             SettingItem.HomeSections -> {
               Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 HomeSection.DefaultOrder.forEachIndexed { index, section ->
@@ -707,7 +613,7 @@ fun V3SettingsScreen(
                   focusedBorderColor = V3Colors.Pink,
                   focusedScale = 1.01f,
                   contentAlignment = Alignment.CenterStart,
-                  onClick = { onVersionTapped() },
+                  onClick = {},
                 ) {
                   Column(
                     modifier = Modifier
@@ -744,12 +650,8 @@ fun V3SettingsScreen(
                       fontSize = 8.5.sp,
                     )
                     Text(
-                      text = if (devUnlocked) {
-                        "开发者选项已开启 · 左侧列表最下方可进入「简繁转换」"
-                      } else {
-                        "版本号连按 5 次开启开发者选项（已按 $versionTapCount/5）"
-                      },
-                      color = if (devUnlocked) Color(0xFFFFA6C3) else V3Colors.TextTertiary,
+                      text = "简体中文 · 本地优先的第三方 B 站电视端",
+                      color = V3Colors.TextTertiary,
                       fontSize = 8.sp,
                     )
                   }
@@ -1086,12 +988,6 @@ private fun themeLabel(theme: HomeThemeVariant): String = when (theme) {
   HomeThemeVariant.BlueGray -> "蓝灰"
 }
 
-private fun languageLabel(variant: ChineseTextVariant): String = when (variant) {
-  ChineseTextVariant.Simplified -> "简体"
-  ChineseTextVariant.HongKong -> "香港繁"
-  ChineseTextVariant.Taiwan -> "台湾繁"
-}
-
 private fun autoPlayLabel(mode: PlaybackAutoPlayMode): String = when (mode) {
   PlaybackAutoPlayMode.Smart -> "智能连播"
   PlaybackAutoPlayMode.ListLoop -> "列表循环"
@@ -1137,12 +1033,9 @@ private fun settingValueText(
   SettingItem.Performance -> performanceLabel(settings.visualPerformanceMode)
   SettingItem.LiquidGlass -> if (settings.liquidGlassCardsEnabled) "开启" else "关闭"
   SettingItem.Theme -> themeLabel(settings.homeThemeVariant)
-  SettingItem.Language -> languageLabel(settings.chineseTextVariant)
   SettingItem.Clock -> if (settings.showClock) "显示" else "隐藏"
   SettingItem.MiniProgress -> if (settings.showMiniProgressBar) "显示" else "隐藏"
   SettingItem.AutoReturnHome -> if (settings.autoReturnHomeOnCompletion) "开启" else "关闭"
-  SettingItem.AutoConfirm -> if (settings.autoConfirmOnFocus) "开启" else "关闭"
-  SettingItem.AutoRefresh -> if (settings.autoRefreshOnSwitch) "开启" else "关闭"
   SettingItem.HomeSections -> "${settings.enabledHomeSections.size}/${HomeSection.entries.size}"
   SettingItem.About -> updateRowValue.ifBlank { "v${BuildConfig.VERSION_NAME}" }
   SettingItem.Cache -> cacheSizeText

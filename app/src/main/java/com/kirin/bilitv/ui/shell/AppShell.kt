@@ -68,7 +68,6 @@ import com.kirin.bilitv.R
 import com.kirin.bilitv.core.auth.AuthRepository
 import com.kirin.bilitv.core.cache.AppCacheManager
 import com.kirin.bilitv.core.image.buildVideoThumbnailRequest
-import com.kirin.bilitv.core.i18n.ChineseTextConverters
 import com.kirin.bilitv.core.network.VideoRepository
 import com.kirin.bilitv.core.player.CodecCapabilityProbe
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
@@ -111,8 +110,6 @@ import com.kirin.bilitv.ui.home.RecommendFocusState
 import com.kirin.bilitv.ui.home.RecommendScreen
 import com.kirin.bilitv.ui.home.RecommendViewModel
 import com.kirin.bilitv.ui.glass.LocalLiquidGlassBackdrop
-import com.kirin.bilitv.ui.i18n.LocalChineseTextConverter
-import com.kirin.bilitv.ui.i18n.localizedContext
 import com.kirin.bilitv.ui.input.InteractionMode
 import com.kirin.bilitv.ui.input.LocalInteractionMode
 import com.kirin.bilitv.ui.input.LocalInteractionProfile
@@ -180,18 +177,11 @@ fun BiliTvApp(
       ?: AppSettings(enabledHomeSections = setOf(HomeSection.Recommend)),
   )
   val context = LocalContext.current
-  val localizedContext = remember(context, settings.chineseTextVariant) {
-    context.localizedContext(settings.chineseTextVariant)
-  }
-  val textConverter = remember(settings.chineseTextVariant) {
-    ChineseTextConverters.forVariant(settings.chineseTextVariant)
-  }
+  val localizedContext = context
   val userSession by sessionStore.session.collectAsState(initial = UserSession())
   val interactionProfile = rememberInteractionProfile()
   val interactionMode = interactionProfile.legacyMode
   val tvInteractionEnabled = interactionMode == InteractionMode.Tv
-  val autoConfirmOnFocus = settings.autoConfirmOnFocus && tvInteractionEnabled
-  val autoRefreshOnSwitch = autoConfirmOnFocus && settings.autoRefreshOnSwitch
   val liquidGlassCardsSupported = remember { supportsLiquidGlassCards() }
   val constrainedTvUiDevice = remember { isConstrainedTvUiDevice(context) }
   val performancePolicy = remember(settings.visualPerformanceMode, settings.liquidGlassCardsEnabled, constrainedTvUiDevice) {
@@ -568,7 +558,6 @@ fun BiliTvApp(
   CompositionLocalProvider(
     LocalContext provides localizedContext,
     LocalBiliPerformancePolicy provides performancePolicy,
-	    LocalChineseTextConverter provides textConverter,
 	    LocalInteractionProfile provides interactionProfile,
 	    LocalInteractionMode provides interactionMode,
     LocalHomeColors provides homeColors,
@@ -1017,8 +1006,6 @@ fun BiliTvApp(
 	          selectedDestination = selectedDestination,
 	          accountSelected = accountSelected,
 	          userSession = userSession,
-	          autoConfirmOnFocus = autoConfirmOnFocus && !startupShellFocusPending &&
-            selectedDestination != AppDestination.Search && !accountSelected,
 	          accountFocusRequester = shellFocusState.accountFocusRequester,
 	          navFocusRequesters = shellFocusState.navFocusRequesters,
 	          // 所有页面共用同一套安全边距（含搜索页）；右上角时间由外壳统一绘制。
@@ -1034,13 +1021,6 @@ fun BiliTvApp(
 	          onDestinationSelected = { destination ->
 	            selectDestination(destination)
 	          },
-	          shouldAutoConfirmDestination = {
-	            shouldAutoConfirmDestinationOnFocus(
-	              autoConfirmOnFocus = autoConfirmOnFocus &&
-	                selectedDestination != AppDestination.Search && !accountSelected,
-	              startupFocusPending = startupShellFocusPending,
-	            )
-	          },
 	          onMoveRight = { destination ->
 	            moveIntoDestination(destination)
 	          },
@@ -1052,8 +1032,6 @@ fun BiliTvApp(
                   focusState = recommendFocusState,
                   firstItemFocusRequester = shellFocusState.contentFocusRequester,
                   enabledHomeSections = settings.enabledHomeSections,
-                  autoConfirmOnFocus = autoConfirmOnFocus,
-                  autoRefreshOnSwitch = autoRefreshOnSwitch,
                   manualRefreshKey = recommendManualRefreshKey,
                   restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.Recommend),
                   onRestoreFocusHandled = { key ->
@@ -1122,7 +1100,6 @@ fun BiliTvApp(
                   isLoggedIn = userSession.isLoggedIn,
                   historyFocusState = historyFeedFocusState,
                   contentFocusRequester = shellFocusState.historyFocusRequester,
-                  autoRefreshOnSwitch = autoRefreshOnSwitch,
                   manualRefreshKey = historyManualRefreshKey,
                   restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.History),
                   onRestoreFocusHandled = { key ->
@@ -1137,7 +1114,6 @@ fun BiliTvApp(
                   viewModel = dynamicFeedViewModel,
                   isLoggedIn = userSession.isLoggedIn,
                   focusState = dynamicFeedFocusState,
-                  autoRefreshOnSwitch = autoRefreshOnSwitch,
                   manualRefreshKey = dynamicManualRefreshKey,
                   firstItemFocusRequester = shellFocusState.dynamicFocusRequester,
                   restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.Dynamic),
@@ -1169,11 +1145,6 @@ fun BiliTvApp(
                   onHomeThemeVariantChange = { variant ->
                     coroutineScope.launch {
                       appSettingsStore.setHomeThemeVariant(variant)
-                    }
-                  },
-                  onChineseTextVariantChange = { variant ->
-                    coroutineScope.launch {
-                      appSettingsStore.setChineseTextVariant(variant)
                     }
                   },
                   onClearCache = {
@@ -1240,16 +1211,6 @@ fun BiliTvApp(
                   onShowMiniProgressBarChange = { enabled ->
                     coroutineScope.launch {
                       appSettingsStore.setShowMiniProgressBar(enabled)
-                    }
-                  },
-                  onAutoConfirmOnFocusChange = { enabled ->
-                    coroutineScope.launch {
-                      appSettingsStore.setAutoConfirmOnFocus(enabled)
-                    }
-                  },
-                  onAutoRefreshOnSwitchChange = { enabled ->
-                    coroutineScope.launch {
-                      appSettingsStore.setAutoRefreshOnSwitch(enabled)
                     }
                   },
                   onHomeSectionEnabledChange = { section, enabled ->
@@ -1457,6 +1418,12 @@ private fun HomeAppBackground(
   refinedVisualsEnabled: Boolean,
   cinematicVisualsEnabled: Boolean,
 ) {
+  // 1.3.24：流畅档两块视觉特效都关闭时，整屏渐变每帧仍要全屏着色；
+  // 改用纯色底，避免滚动/焦点动画时 GPU 反复绘制 1920x1080 渐变。
+  if (!refinedVisualsEnabled && !cinematicVisualsEnabled) {
+    Box(modifier = Modifier.fillMaxSize().background(colors.backgroundBottom))
+    return
+  }
   Box(
     modifier = Modifier
       .fillMaxSize()

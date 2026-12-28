@@ -72,7 +72,6 @@ internal fun HistoryBoardScreen(
   isLoggedIn: Boolean,
   historyFocusState: UserFeedFocusState,
   contentFocusRequester: FocusRequester,
-  autoRefreshOnSwitch: Boolean,
   manualRefreshKey: Int,
   restoreFocusRequestKey: Int,
   onRestoreFocusHandled: (Int) -> Unit,
@@ -90,13 +89,15 @@ internal fun HistoryBoardScreen(
   fun requesterFor(key: String): FocusRequester = focusRequesters.getOrPut(key) { FocusRequester() }
   var handledRestoreKey by remember { mutableIntStateOf(0) }
   var placeholderHadFocus by remember { mutableStateOf(false) }
+  var awaitingLoadMoreFocus by remember { mutableStateOf(false) }
+  var loadMoreBaseSize by remember { mutableIntStateOf(0) }
+  var loadMoreBaseTab by remember { mutableStateOf(HistoryBoardTab.History.name) }
 
   val historyVideos = (historyViewState.state as? UserFeedState.Success)?.videos.orEmpty()
   val favoritesVideos = (favoritesViewState.state as? UserFeedState.Success)?.videos.orEmpty()
 
-  LaunchedEffect(historyViewModel, autoRefreshOnSwitch) {
-    val returningFromPlayback = restoreFocusRequestKey > 0
-    historyViewModel.loadFirstPage(forceRefresh = autoRefreshOnSwitch && !returningFromPlayback)
+  LaunchedEffect(historyViewModel) {
+    historyViewModel.loadFirstPage(forceRefresh = false)
   }
   LaunchedEffect(activeTab) {
     if (activeTab == HistoryBoardTab.Favorites && isLoggedIn) {
@@ -117,7 +118,26 @@ internal fun HistoryBoardScreen(
     HistoryBoardTab.Favorites -> if (!isLoggedIn) UserFeedState.Empty else favoritesViewState.state
   }
   val activeFocusState = if (activeTab == HistoryBoardTab.Favorites) favoritesFocusState else historyFocusState
-  val activeVideos = (activeState as? UserFeedState.Success)?.videos.orEmpty()
+  val activeSuccess = activeState as? UserFeedState.Success
+  val activeVideos = activeSuccess?.videos.orEmpty()
+  val activeLoadingMore = activeSuccess?.loadingMore ?: false
+  val activeEndReached = activeSuccess?.endReached ?: true
+
+  // 1.3.33：加载更多后卡片插入，底部按钮被推到屏幕外导致焦点"消失"；加载完成后把焦点
+  // 交到第一张新卡片（没有新增则回到加载/已显示全部按钮），让焦点始终可见可操作。
+  LaunchedEffect(activeTab, activeVideos.size, activeLoadingMore, activeEndReached) {
+    if (!awaitingLoadMoreFocus || activeTab.name != loadMoreBaseTab || activeLoadingMore) {
+      return@LaunchedEffect
+    }
+    awaitingLoadMoreFocus = false
+    withFrameNanos { }
+    withFrameNanos { }
+    val firstNew = activeVideos.getOrNull(loadMoreBaseSize)
+    val target = firstNew
+      ?.let { video -> focusRequesters[libraryFocusKey(video)] }
+      ?: loadMoreFocusRequester
+    runCatching { target.requestFocus() }
+  }
 
   LaunchedEffect(restoreFocusRequestKey, activeTab, activeVideos.size) {
     if (restoreFocusRequestKey > handledRestoreKey && activeVideos.isNotEmpty()) {
@@ -185,7 +205,6 @@ internal fun HistoryBoardScreen(
             modifier = Modifier
               .height(29.dp)
               .focusRequester(tabRequesters.getValue(tab))
-              .onFocusChanged { if (it.isFocused) selectedTabName = tab.name }
               .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                   when (event.key) {
@@ -323,7 +342,7 @@ internal fun HistoryBoardScreen(
             val isLastRow = rowIndex == rows.lastIndex
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               rowItems.forEachIndexed { col, video ->
-                val key = "lib-${video.bvid.ifBlank { video.cid.toString() + video.title }}"
+                val key = libraryFocusKey(video)
                 val isFirst = rowIndex == 0 && col == 0
                 val progressFraction = if (video.duration > 0 && video.progress > 0) {
                   (video.progress.toFloat() / video.duration.toFloat()).coerceIn(0f, 1f)
@@ -371,6 +390,9 @@ internal fun HistoryBoardScreen(
               text = if (activeState.loadingMore) "正在加载更多…" else "加载更多",
               onClick = {
                 if (!activeState.loadingMore) {
+                  awaitingLoadMoreFocus = true
+                  loadMoreBaseSize = activeVideos.size
+                  loadMoreBaseTab = activeTab.name
                   if (activeTab == HistoryBoardTab.Favorites) favoritesViewModel.loadNextPage() else historyViewModel.loadNextPage()
                 }
               },
@@ -408,6 +430,10 @@ internal fun HistoryBoardScreen(
     }
     Spacer(Modifier.height(10.dp))
   }
+}
+
+private fun libraryFocusKey(video: VideoSummary): String {
+  return "lib-${video.bvid.ifBlank { video.cid.toString() + video.title }}"
 }
 
 @Composable

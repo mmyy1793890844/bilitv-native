@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kirin.bilitv.core.model.VideoSummary
+import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.V3Colors
 
 /** 推荐首页「为你推荐」用的 PGC 卡片条目（来自动漫/影视 PGC 首页数据）。 */
@@ -202,11 +204,13 @@ private fun HeroBannerCard(
   onRefresh: () -> Unit,
 ) {
   val shape = RoundedCornerShape(18.dp)
+  // 1.3.30：流畅档把首页大面积渐变改为纯色，减少 GPU 渐变着色器填充与显示列表指令。
+  val flatVisuals = LocalBiliPerformancePolicy.current.lowSpecMode
   Box(
     modifier = modifier
       .height(146.dp)
       .clip(shape)
-      .background(Brush.linearGradient(listOf(Color(0xFF3A2135), Color(0xFF1D1220)))),
+      .background(if (flatVisuals) SolidColor(Color(0xFF2A1A2A)) else Brush.linearGradient(listOf(Color(0xFF3A2135), Color(0xFF1D1220)))),
   ) {
     if (video != null) {
       V3Cover(
@@ -216,29 +220,37 @@ private fun HeroBannerCard(
         heightPx = 480,
       )
     }
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .background(
-          Brush.horizontalGradient(
-            0f to Color(0xF507060A),
-            0.5f to Color(0xB307060A),
-            0.82f to Color(0x2607060A),
-            1f to Color(0x0507060A),
+    if (flatVisuals) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color(0x8007060A)),
+      )
+    } else {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(
+            Brush.horizontalGradient(
+              0f to Color(0xF507060A),
+              0.5f to Color(0xB307060A),
+              0.82f to Color(0x2607060A),
+              1f to Color(0x0507060A),
+            ),
           ),
-        ),
-    )
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .background(
-          Brush.verticalGradient(
-            0f to Color(0x00000000),
-            0.55f to Color(0x00000000),
-            1f to Color(0x9907060A),
+      )
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              0f to Color(0x00000000),
+              0.55f to Color(0x00000000),
+              1f to Color(0x9907060A),
+            ),
           ),
-        ),
-    )
+      )
+    }
     Column(
       modifier = Modifier
         .align(Alignment.BottomStart)
@@ -249,8 +261,7 @@ private fun HeroBannerCard(
           modifier = Modifier
             .width(4.dp)
             .height(4.dp)
-            .clip(CircleShape)
-            .background(V3Colors.Pink),
+            .background(V3Colors.Pink, CircleShape),
         )
         Spacer(Modifier.width(5.dp))
         Text(
@@ -317,6 +328,7 @@ private fun HeroBannerCard(
           focusedBorderColor = Color.White,
           focusedScale = 1.05f,
           onClick = onPlay,
+          accessibilityLabel = "立即播放",
         ) {
           Row(
             modifier = Modifier.padding(horizontal = 12.dp),
@@ -345,6 +357,7 @@ private fun HeroBannerCard(
           focusedBorderColor = V3Colors.Pink,
           focusedScale = 1.05f,
           onClick = onRefresh,
+          accessibilityLabel = "换一批",
         ) {
           Row(
             modifier = Modifier.padding(horizontal = 11.dp),
@@ -375,8 +388,10 @@ private fun HeroBannerCard(
           modifier = Modifier
             .width(if (index == 0) 10.dp else 3.dp)
             .height(3.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (index == 0) V3Colors.Pink else Color(0x66FFFFFF)),
+            .background(
+              if (index == 0) V3Colors.Pink else Color(0x66FFFFFF),
+              RoundedCornerShape(999.dp),
+            ),
         )
       }
     }
@@ -393,6 +408,11 @@ private fun ContinueWatchingPanel(
   onPlay: () -> Unit,
 ) {
   val hasVideo = video != null
+  val continueLabel = if (video != null) {
+    "继续观看：${video.title}，上次看到 ${v3FormatDuration(video.progress)}"
+  } else {
+    "继续观看：暂无观看记录"
+  }
   V3FocusSurface(
     modifier = modifier
       .height(146.dp)
@@ -406,6 +426,7 @@ private fun ContinueWatchingPanel(
     focusedBorderColor = V3Colors.Pink,
     focusedScale = 1.012f,
     onClick = { if (hasVideo) onPlay() },
+    accessibilityLabel = continueLabel,
   ) {
     Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
       Row(
@@ -454,8 +475,7 @@ private fun ContinueWatchingPanel(
                 .align(Alignment.CenterStart)
                 .padding(start = 7.dp)
                 .size(25.dp)
-                .clip(CircleShape)
-                .background(V3Colors.Pink),
+                .background(V3Colors.Pink, CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Text("▶", color = Color(0xFF1A0A12), fontSize = 9.sp, fontWeight = FontWeight.Black)
@@ -553,6 +573,7 @@ private fun V3MixedPosterCard(
   onMoveLeftToNav: () -> Boolean,
 ) {
   val isScore = item.meta.trim().matches(Regex("^\\d+(\\.\\d+)?$"))
+  val flatVisuals = LocalBiliPerformancePolicy.current.lowSpecMode
   V3FocusSurface(
     modifier = modifier
       .onPreviewKeyEvent { event ->
@@ -569,6 +590,7 @@ private fun V3MixedPosterCard(
     focusedBorderColor = V3Colors.Pink,
     focusedScale = 1.03f,
     onClick = item.onOpen,
+    accessibilityLabel = item.title + "，" + item.category + if (isScore) "，评分 ${item.meta}" else "",
   ) {
     Column {
       Box(
@@ -586,11 +608,15 @@ private fun V3MixedPosterCard(
           modifier = Modifier
             .fillMaxSize()
             .background(
-              Brush.verticalGradient(
-                0f to Color(0x00000000),
-                0.55f to Color(0x00000000),
-                1f to Color(0xCC000000),
-              ),
+              if (flatVisuals) {
+                SolidColor(Color(0x80000000))
+              } else {
+                Brush.verticalGradient(
+                  0f to Color(0x00000000),
+                  0.55f to Color(0x00000000),
+                  1f to Color(0xCC000000),
+                )
+              },
             ),
         )
         V3BadgePill(
@@ -656,6 +682,7 @@ private fun V3UpVideoCard(
   onFocusDown: (() -> Boolean)?,
   onClick: () -> Unit,
 ) {
+  val flatVisuals = LocalBiliPerformancePolicy.current.lowSpecMode
   V3FocusSurface(
     modifier = modifier
       .onPreviewKeyEvent { event ->
@@ -676,6 +703,7 @@ private fun V3UpVideoCard(
     focusedBorderColor = V3Colors.Pink,
     focusedScale = 1.03f,
     onClick = onClick,
+    accessibilityLabel = "${video.title}，${video.ownerName.ifBlank { "哔哩哔哩 UP 主" }}，${v3FormatCount(video.view)} 次观看",
   ) {
     Column {
       Box(
@@ -693,11 +721,15 @@ private fun V3UpVideoCard(
           modifier = Modifier
             .fillMaxSize()
             .background(
-              Brush.verticalGradient(
-                0f to Color(0x33000000),
-                0.6f to Color(0x00000000),
-                1f to Color(0xB3000000),
-              ),
+              if (flatVisuals) {
+                SolidColor(Color(0x66000000))
+              } else {
+                Brush.verticalGradient(
+                  0f to Color(0x33000000),
+                  0.6f to Color(0x00000000),
+                  1f to Color(0xB3000000),
+                )
+              },
             ),
         )
         V3BadgePill(
@@ -760,11 +792,11 @@ internal fun V3HotContent(
       modifier = Modifier
         .fillMaxWidth()
         .height(64.dp)
-        .clip(RoundedCornerShape(18.dp))
         .background(
           Brush.horizontalGradient(
             listOf(Color(0xFF3A2136), Color(0xFF261728), Color(0xFF1D1220)),
           ),
+          RoundedCornerShape(18.dp),
         ),
     ) {
       Row(
@@ -776,8 +808,7 @@ internal fun V3HotContent(
         Box(
           modifier = Modifier
             .size(34.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .background(Color(0x33FB7299)),
+            .background(Color(0x33FB7299), RoundedCornerShape(11.dp)),
           contentAlignment = Alignment.Center,
         ) {
           Text("★", color = V3Colors.Pink, fontSize = 15.sp)
@@ -830,6 +861,7 @@ internal fun V3HotContent(
           focusedBorderColor = V3Colors.Pink,
           focusedScale = 1.05f,
           onClick = onRefresh,
+          accessibilityLabel = "刷新热门",
         ) {
           Row(
             modifier = Modifier.padding(horizontal = 11.dp),
@@ -926,6 +958,7 @@ private fun V3HotRankCard(
   onFocusDown: (() -> Boolean)?,
   onClick: () -> Unit,
 ) {
+  val flatVisuals = LocalBiliPerformancePolicy.current.lowSpecMode
   V3FocusSurface(
     modifier = modifier
       .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -948,6 +981,7 @@ private fun V3HotRankCard(
     focusedBorderColor = V3Colors.Pink,
     focusedScale = 1.025f,
     onClick = onClick,
+    accessibilityLabel = "第 ${rank} 名，${video.title}，${video.ownerName.ifBlank { "哔哩哔哩 UP 主" }}，${v3FormatCount(video.view)} 次观看",
   ) {
     Column {
       Box(
@@ -965,11 +999,15 @@ private fun V3HotRankCard(
           modifier = Modifier
             .fillMaxSize()
             .background(
-              Brush.verticalGradient(
-                0f to Color(0x22000000),
-                0.55f to Color(0x00000000),
-                1f to Color(0xCC000000),
-              ),
+              if (flatVisuals) {
+                SolidColor(Color(0x66000000))
+              } else {
+                Brush.verticalGradient(
+                  0f to Color(0x22000000),
+                  0.55f to Color(0x00000000),
+                  1f to Color(0xCC000000),
+                )
+              },
             ),
         )
         if (video.badge.isNotBlank()) {

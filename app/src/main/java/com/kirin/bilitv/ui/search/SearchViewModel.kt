@@ -168,7 +168,7 @@ internal class SearchViewModel(
     nextPageJob?.cancel()
     nextPageJob = viewModelScope.launch {
       val nextState = try {
-        val nextVideos = videoRepository.searchVideos(
+        val nextPageResult = videoRepository.searchVideos(
           keyword = query,
           page = pageToLoad,
           order = orderToLoad,
@@ -182,12 +182,12 @@ internal class SearchViewModel(
         ) {
           return@launch
         }
-        val mergedVideos = latestState.videos.appendUniqueByBvid(nextVideos)
+        val mergedVideos = latestState.videos.appendUniqueByBvid(nextPageResult.videos)
         latestState.copy(
           videos = mergedVideos,
           nextPage = pageToLoad + 1,
           loadingMore = false,
-          endReached = nextVideos.size < PageSize ||
+          endReached = !nextPageResult.hasMore ||
             mergedVideos.size == latestState.videos.size,
           loadMoreError = "",
         )
@@ -232,19 +232,19 @@ internal class SearchViewModel(
     nextPageJob?.cancel()
     firstPageJob = viewModelScope.launch {
       val nextState = try {
-        val videos = videoRepository.searchVideos(
+        val firstPageResult = videoRepository.searchVideos(
           keyword = query,
           page = FirstPage,
           order = orderKey,
         )
-        if (videos.isEmpty()) {
+        if (firstPageResult.videos.isEmpty()) {
           SearchResultState.Empty
         } else {
           SearchResultState.Success(
-            videos = videos,
+            videos = firstPageResult.videos,
             nextPage = FirstPage + 1,
             loadingMore = false,
-            endReached = videos.size < PageSize,
+            endReached = !firstPageResult.hasMore,
             loadMoreError = "",
           )
         }
@@ -335,4 +335,3 @@ private fun List<VideoSummary>.appendUniqueByBvid(nextVideos: List<VideoSummary>
 
 private const val SearchSuggestionDebounceMs = 250L
 private const val FirstPage = 1
-private const val PageSize = 20

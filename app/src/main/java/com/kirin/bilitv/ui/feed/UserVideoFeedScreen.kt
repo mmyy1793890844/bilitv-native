@@ -36,7 +36,6 @@ internal fun DynamicFeedScreen(
   viewModel: DynamicFeedViewModel,
   isLoggedIn: Boolean,
   focusState: UserFeedFocusState,
-  autoRefreshOnSwitch: Boolean,
   manualRefreshKey: Int,
   firstItemFocusRequester: FocusRequester,
   restoreFocusRequestKey: Int,
@@ -51,12 +50,8 @@ internal fun DynamicFeedScreen(
 
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
 
-  LaunchedEffect(viewModel, autoRefreshOnSwitch) {
-    val returningFromPlayback = restoreFocusRequestKey > 0
-    if (autoRefreshOnSwitch && !returningFromPlayback) {
-      focusState.clear()
-    }
-    viewModel.loadFirstPage(forceRefresh = autoRefreshOnSwitch && !returningFromPlayback)
+  LaunchedEffect(viewModel) {
+    viewModel.loadFirstPage(forceRefresh = false)
   }
 
   LaunchedEffect(viewModel, manualRefreshKey) {
@@ -98,7 +93,6 @@ internal fun HistoryFeedScreen(
   viewModel: HistoryFeedViewModel,
   isLoggedIn: Boolean,
   focusState: UserFeedFocusState,
-  autoRefreshOnSwitch: Boolean,
   manualRefreshKey: Int,
   firstItemFocusRequester: FocusRequester,
   restoreFocusRequestKey: Int,
@@ -121,15 +115,11 @@ internal fun HistoryFeedScreen(
   // 历史列表以云端为准：切进来、从播放页返回都要重新拉第一页，
   // 不再受「切换页面自动刷新」开关影响（那个开关默认关，正是「有时同步有时不同步」的根因）。
   var lastSyncedRestoreKey by remember { mutableIntStateOf(Int.MIN_VALUE) }
-  LaunchedEffect(viewModel, autoRefreshOnSwitch, restoreFocusRequestKey) {
+  LaunchedEffect(viewModel, restoreFocusRequestKey) {
     if (lastSyncedRestoreKey == restoreFocusRequestKey) {
       return@LaunchedEffect
     }
     lastSyncedRestoreKey = restoreFocusRequestKey
-    val returningFromPlayback = restoreFocusRequestKey > 0
-    if (autoRefreshOnSwitch && !returningFromPlayback) {
-      focusState.clear()
-    }
     viewModel.loadFirstPage(forceRefresh = true)
   }
 

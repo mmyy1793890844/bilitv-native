@@ -2,7 +2,6 @@ package com.kirin.bilitv.ui.shell
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppShellNavigationViewModelTest {
@@ -47,33 +46,5 @@ class AppShellNavigationViewModelTest {
 
     assertEquals(origin, viewModel.consumePlaybackFocusOrigin())
     assertEquals(null, viewModel.consumePlaybackFocusOrigin())
-  }
-
-  @Test
-  fun startupFocusGuardBlocksFirstFocusableDestinationFromOpening() {
-    assertFalse(
-      shouldAutoConfirmDestinationOnFocus(
-        autoConfirmOnFocus = false,
-        startupFocusPending = true,
-      ),
-    )
-    assertFalse(
-      shouldAutoConfirmDestinationOnFocus(
-        autoConfirmOnFocus = true,
-        startupFocusPending = true,
-      ),
-    )
-    assertTrue(
-      shouldAutoConfirmDestinationOnFocus(
-        autoConfirmOnFocus = true,
-        startupFocusPending = false,
-      ),
-    )
-    assertFalse(
-      shouldAutoConfirmDestinationOnFocus(
-        autoConfirmOnFocus = false,
-        startupFocusPending = false,
-      ),
-    )
   }
 }

@@ -28,8 +28,8 @@ android {
     applicationId = "com.kirin.bilitv"
     minSdk = 23
     targetSdk = 36
-    versionCode = 237
-    versionName = "1.3.19"
+    versionCode = 251
+    versionName = "1.3.33"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     ndk {
@@ -46,6 +46,7 @@ android {
     }
     release {
       signingConfig = signingConfigs.getByName("debug")
+      isDebuggable = false
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(
@@ -62,7 +63,7 @@ android {
   }
 
   androidResources {
-    localeFilters += listOf("zh", "zh-rHK", "zh-rTW")
+    localeFilters += listOf("zh")
   }
 
   compileOptions {
@@ -113,7 +114,6 @@ dependencies {
   implementation(libs.media3.ui)
   implementation(libs.okhttp)
   implementation(libs.okhttp.brotli)
-  implementation(libs.opencc4j)
   implementation(libs.tv.material)
   implementation(libs.zxing.core)
 
@@ -125,6 +125,13 @@ dependencies {
   debugImplementation(libs.compose.ui.test.manifest)
   debugImplementation(libs.compose.ui.tooling)
 }
+
+
+
+
+
+
+
 
 
 

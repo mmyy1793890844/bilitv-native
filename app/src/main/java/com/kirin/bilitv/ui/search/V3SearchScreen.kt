@@ -832,6 +832,8 @@ internal fun V3SearchResults(
   val loadMoreRequester = remember { FocusRequester() }
   fun requesterFor(key: String): FocusRequester = focusRequesters.getOrPut(key) { FocusRequester() }
   var handledRestoreKey by remember { mutableIntStateOf(0) }
+  var awaitingLoadMoreFocus by remember { mutableStateOf(false) }
+  var loadMoreBaseSize by remember { mutableIntStateOf(0) }
   val pgcResults = viewState.pgcResults
   val ugcState = viewState.resultState
   val ugcVideos = (ugcState as? SearchResultState.Success)?.videos.orEmpty()
@@ -854,6 +856,20 @@ internal fun V3SearchResults(
       runCatching { firstResultFocusRequester.requestFocus() }
       focusState.focusFirstResult = false
     }
+  }
+  // 1.3.33：加载更多完成后，新卡片插入会把底部「加载更多」按钮推到屏幕外，原焦点看起来"消失"。
+  // 加载结束时主动把焦点交给第一张新卡片（无新增则回到加载/已显示全部按钮），保证焦点始终可见。
+  LaunchedEffect(ugcState, ugcVideos.size) {
+    val currentState = ugcState as? SearchResultState.Success ?: return@LaunchedEffect
+    if (!awaitingLoadMoreFocus || currentState.loadingMore) return@LaunchedEffect
+    awaitingLoadMoreFocus = false
+    withFrameNanos { }
+    withFrameNanos { }
+    val firstNewVideo = ugcVideos.getOrNull(loadMoreBaseSize)
+    val target = firstNewVideo
+      ?.let { video -> focusRequesters["ugc-${videoFocusKey(video)}"] }
+      ?: loadMoreRequester
+    runCatching { target.requestFocus() }
   }
   // 从播放返回：按上次的卡片 key 恢复焦点。
   LaunchedEffect(restoreFocusRequestKey, hasAnyResult) {
@@ -1183,7 +1199,13 @@ internal fun V3SearchResults(
               currentState.endReached -> if (videos.isEmpty()) "" else "已显示全部 ${videos.size} 条"
               else -> "加载更多"
             },
-            onClick = { if (!currentState.loadingMore && !currentState.endReached) onLoadMore() },
+            onClick = {
+              if (!currentState.loadingMore && !currentState.endReached) {
+                awaitingLoadMoreFocus = true
+                loadMoreBaseSize = videos.size
+                onLoadMore()
+              }
+            },
             modifier = Modifier
               .align(Alignment.CenterHorizontally)
               .focusRequester(loadMoreRequester),

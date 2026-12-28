@@ -64,13 +64,11 @@ class AdaptiveAppScaffoldSmokeTest {
             selectedDestination = AppDestination.Recommend,
             accountSelected = false,
             userSession = UserSession(),
-            autoConfirmOnFocus = false,
             accountFocusRequester = accountFocusRequester,
             navFocusRequesters = navFocusRequesters,
             contentPaddingEnabled = false,
             onAccountSelected = {},
             onDestinationSelected = {},
-            shouldAutoConfirmDestination = { false },
             onMoveRight = { false },
           ) {
             Box(

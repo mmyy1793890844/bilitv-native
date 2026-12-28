@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import com.kirin.bilitv.core.model.VideoSummary
+import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliMotion
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -22,6 +23,14 @@ val LocalPlaybackSharedAnimatedVisibilityScope = staticCompositionLocalOf<Animat
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun PlaybackSharedTransitionLayout(content: @Composable () -> Unit) {
+  // 1.3.24：流畅档（Smooth）关闭共享元素转场，直接跳过 SharedTransitionLayout，
+  // 避免整个应用外壳额外套一层布局/测量与转场状态；均衡/精致档保持原动效。
+  if (LocalBiliPerformancePolicy.current.lowSpecMode) {
+    CompositionLocalProvider(LocalPlaybackSharedTransitionScope provides null) {
+      content()
+    }
+    return
+  }
   SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
     CompositionLocalProvider(
       LocalPlaybackSharedTransitionScope provides this,

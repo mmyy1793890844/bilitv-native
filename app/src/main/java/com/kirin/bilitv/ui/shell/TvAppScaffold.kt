@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kirin.bilitv.core.storage.UserSession
 import com.kirin.bilitv.ui.home.V3ClockLabel
+import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.BiliMotion
 import com.kirin.bilitv.ui.theme.V3Colors
 
@@ -38,22 +40,35 @@ internal val V3HeaderBandHeight = 34.dp
 
 @Composable
 private fun V3ScaffoldBackground(content: @Composable () -> Unit) {
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(Brush.verticalGradient(listOf(V3Colors.BgTop, V3Colors.BgBottom))),
-  ) {
-    // 左上粉紫氛围光 + 右上粉光，对齐原型的暗场氛围
+  val lowSpec = LocalBiliPerformancePolicy.current.lowSpecMode
+  val backgroundModifier = if (lowSpec) {
+    Modifier.background(Color(0xFF0B0810))
+  } else {
+    Modifier.background(Brush.verticalGradient(listOf(V3Colors.BgTop, V3Colors.BgBottom)))
+  }
+  Box(modifier = Modifier.fillMaxSize()) {
+    // 1.3.21：背景独立成一个图层，不随内容焦点变化反复重录；
+    // 流畅档去掉两层全屏渐变（vertical + radial），用纯色背景，减少每帧 2 次全屏着色填充。
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(
-          Brush.radialGradient(
-            colors = listOf(Color(0x26FB7299), Color(0x00000000)),
-            radius = 620f,
-          ),
-        ),
-    )
+        .graphicsLayer()
+        .then(backgroundModifier),
+    ) {
+      if (!lowSpec) {
+        // 左上粉紫氛围光 + 右上粉光，对齐原型的暗场氛围
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(
+              Brush.radialGradient(
+                colors = listOf(Color(0x26FB7299), Color(0x00000000)),
+                radius = 620f,
+              ),
+            ),
+        )
+      }
+    }
     content()
   }
 }
@@ -69,13 +84,11 @@ internal fun TvAppScaffold(
   selectedDestination: AppDestination,
   accountSelected: Boolean,
   userSession: UserSession,
-  autoConfirmOnFocus: Boolean,
   accountFocusRequester: FocusRequester,
   navFocusRequesters: Map<AppDestination, FocusRequester>,
   contentPaddingEnabled: Boolean,
   onAccountSelected: () -> Unit,
   onDestinationSelected: (AppDestination) -> Unit,
-  shouldAutoConfirmDestination: (AppDestination) -> Boolean,
   onMoveRight: (AppDestination) -> Boolean,
   immersiveContent: Boolean = false,
   sidebarVisible: Boolean = true,
@@ -110,12 +123,10 @@ internal fun TvAppScaffold(
               selectedDestination = selectedDestination,
               accountSelected = accountSelected,
               userSession = userSession,
-              autoConfirmOnFocus = autoConfirmOnFocus,
               accountFocusRequester = accountFocusRequester,
               navFocusRequesters = navFocusRequesters,
               onAccountSelected = onAccountSelected,
               onDestinationSelected = onDestinationSelected,
-              shouldAutoConfirmDestination = shouldAutoConfirmDestination,
               onMoveRight = onMoveRight,
             )
           }
@@ -134,12 +145,10 @@ internal fun TvAppScaffold(
         selectedDestination = selectedDestination,
         accountSelected = accountSelected,
         userSession = userSession,
-        autoConfirmOnFocus = autoConfirmOnFocus,
         accountFocusRequester = accountFocusRequester,
         navFocusRequesters = navFocusRequesters,
         onAccountSelected = onAccountSelected,
         onDestinationSelected = onDestinationSelected,
-        shouldAutoConfirmDestination = shouldAutoConfirmDestination,
         onMoveRight = onMoveRight,
       )
       Box(

@@ -1,6 +1,11 @@
 package com.kirin.bilitv.ui.home
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -57,6 +63,21 @@ import com.kirin.bilitv.ui.live.LiveHomeViewModel
 import com.kirin.bilitv.ui.shell.PageBackInterceptor
 import com.kirin.bilitv.ui.theme.V3Colors
 
+
+/** 1.3.26：电视遥控器焦点移动采用即时滚动（无 spring 动画），只滚到刚好可见。 */
+private val RecommendBringIntoViewSpec = object : BringIntoViewSpec {
+  override val scrollAnimationSpec: AnimationSpec<Float> = snap()
+  override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+    val childEnd = offset + size
+    return when {
+      offset < 0f && childEnd > containerSize -> 0f
+      offset < 0f -> offset
+      childEnd > containerSize -> childEnd - containerSize
+      else -> 0f
+    }
+  }
+}
+
 @Stable
 internal class RecommendFocusState {
   var focusedVideoIndex by mutableIntStateOf(0)
@@ -68,14 +89,13 @@ internal class RecommendFocusState {
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RecommendScreen(
   viewModel: RecommendViewModel,
   focusState: RecommendFocusState,
   firstItemFocusRequester: FocusRequester,
   enabledHomeSections: Set<HomeSection>,
-  autoConfirmOnFocus: Boolean,
-  autoRefreshOnSwitch: Boolean,
   manualRefreshKey: Int,
   restoreFocusRequestKey: Int,
   onRestoreFocusHandled: (Int) -> Unit,
@@ -213,19 +233,6 @@ internal fun RecommendScreen(
       onSectionSelected = { section ->
         resetFocusAndSelectSection(section = section, forceRefresh = true)
       },
-      onSectionFocused = { section ->
-        viewModel.previewSection(section)
-        val sectionLoaded = section.key in viewState.loadedSectionKeys
-        val liveActiveKey = viewModel.viewState.value.activeSectionKey
-        if (section.key != liveActiveKey) {
-          pendingContentFocus = false
-          focusState.reset()
-        }
-        viewModel.selectSection(
-          section = section,
-          forceRefresh = autoRefreshOnSwitch && sectionLoaded,
-        )
-      },
     )
     Spacer(Modifier.height(4.dp))
     Box(
@@ -236,6 +243,7 @@ internal fun RecommendScreen(
       val moveUpToHeader: () -> Boolean = {
         runCatching { tabRequesterFor(selectedSection).requestFocus() }.isSuccess
       }
+      CompositionLocalProvider(LocalBringIntoViewSpec provides RecommendBringIntoViewSpec) {
       when {
         activeSection.isLive -> LiveHomeScreen(
           viewModel = liveViewModel,
@@ -295,6 +303,7 @@ internal fun RecommendScreen(
           }
         }
       }
+      }
     }
   }
 }
@@ -352,7 +361,6 @@ private fun RecommendHeader(
   onMoveLeftToNav: () -> Boolean,
   onDirectionDown: () -> Boolean,
   onSectionSelected: (HomeSection) -> Unit,
-  onSectionFocused: (HomeSection) -> Unit,
 ) {
   var focusedTabIndex by remember(sections) {
     mutableIntStateOf(sections.indexOf(selectedSection).coerceAtLeast(0))
@@ -360,8 +368,7 @@ private fun RecommendHeader(
   fun focusTabAt(index: Int): Boolean {
     val target = sections.getOrNull(index) ?: return false
     focusedTabIndex = index
-    val requested = runCatching { tabFocusRequester(target).requestFocus() }.isSuccess
-    if (!requested) onSectionFocused(target)
+    runCatching { tabFocusRequester(target).requestFocus() }
     return true
   }
   BoxWithConstraints(
@@ -400,7 +407,6 @@ private fun RecommendHeader(
             onClick = { onSectionSelected(section) },
             onFocused = {
               focusedTabIndex = index
-              onSectionFocused(section)
             },
           )
         }

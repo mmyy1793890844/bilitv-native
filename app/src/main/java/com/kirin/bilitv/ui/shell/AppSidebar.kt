@@ -68,12 +68,10 @@ internal fun AppSidebar(
   selectedDestination: AppDestination,
   accountSelected: Boolean,
   userSession: UserSession,
-  autoConfirmOnFocus: Boolean,
   accountFocusRequester: FocusRequester,
   navFocusRequesters: Map<AppDestination, FocusRequester>,
   onAccountSelected: () -> Unit,
   onDestinationSelected: (AppDestination) -> Unit,
-  shouldAutoConfirmDestination: (AppDestination) -> Boolean,
   onMoveRight: (AppDestination) -> Boolean,
 ) {
   val sidebarDestinations = listOf(
@@ -143,7 +141,6 @@ internal fun AppSidebar(
             destination = destination,
             label = destination.v3Label(),
             selected = !accountSelected && selectedDestination == destination,
-            autoConfirmOnFocus = shouldAutoConfirmDestination(destination),
             modifier = Modifier.focusRequester(navFocusRequesters.getValue(destination)),
             onClick = { onDestinationSelected(destination) },
             onMoveRight = { onMoveRight(destination) },
@@ -156,7 +153,6 @@ internal fun AppSidebar(
       AccountNavItem(
         selected = accountSelected,
         userSession = userSession,
-        autoConfirmOnFocus = autoConfirmOnFocus,
         modifier = Modifier.focusRequester(accountFocusRequester),
         onClick = onAccountSelected,
         onMoveRight = { onMoveRight(selectedDestination) },
@@ -179,7 +175,6 @@ private fun AppNavItem(
   destination: AppDestination,
   label: String,
   selected: Boolean,
-  autoConfirmOnFocus: Boolean,
   modifier: Modifier,
   onClick: () -> Unit,
   onMoveRight: () -> Boolean,
@@ -211,9 +206,6 @@ private fun AppNavItem(
     restingBackgroundColor = restingBg,
     onClick = onClick,
     onFocusChanged = { focused = it },
-    onFocused = {
-      if (autoConfirmOnFocus && !selected) onClick()
-    },
   ) {
     if (selected) {
       // 左侧选中指示条（对应原型侧栏选中态竖条）
@@ -254,7 +246,6 @@ private fun AppNavItem(
 private fun AccountNavItem(
   selected: Boolean,
   userSession: UserSession,
-  autoConfirmOnFocus: Boolean,
   modifier: Modifier,
   onClick: () -> Unit,
   onMoveRight: () -> Boolean,
@@ -284,9 +275,6 @@ private fun AccountNavItem(
     restingBackgroundColor = if (selected) Color(0x33FB7299) else Color.Transparent,
     onClick = onClick,
     onFocusChanged = { focused = it },
-    onFocused = {
-      if (autoConfirmOnFocus && !selected) onClick()
-    },
   ) {
     Column(
       modifier = Modifier.fillMaxSize(),

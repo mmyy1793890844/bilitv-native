@@ -121,7 +121,7 @@ class VideoRepository(
     keyword: String,
     page: Int = 1,
     order: String = SearchOrderTotalRank,
-  ): List<VideoSummary> {
+  ): SearchVideoPage {
     return searchVideoRepository.searchVideos(
       keyword = keyword,
       page = page,

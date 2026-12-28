@@ -1,6 +1,7 @@
 package com.kirin.bilitv.ui.home
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,17 +21,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -39,6 +47,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,22 +133,37 @@ internal fun V3FocusSurface(
   focusedScale: Float = 1.025f,
   contentAlignment: Alignment = Alignment.Center,
   onClick: () -> Unit,
+  // 1.3.27：把整张卡片折叠为一个无障碍语义节点（单一朗读文本），避免系统无障碍服务在每次焦点移动时
+  // 遍历卡片内 5~8 个文本/标签节点并反复计算 bounds；传 null 保持原行为。
+  accessibilityLabel: String? = null,
   onFocusChanged: (Boolean) -> Unit = {},
   content: @Composable BoxScope.() -> Unit,
 ) {
-  var focused by remember { mutableStateOf(false) }
+  val focusState = remember { mutableStateOf(false) }
   val performancePolicy = LocalBiliPerformancePolicy.current
   // 流畅档关闭缩放动画与大图层动画，只保留边框/底色切换；均衡/精致档维持原动效。
   val animateScale = performancePolicy.motionEnabled && performancePolicy.focusShadowEnabled
-  val scale by animateFloatAsState(
-    targetValue = if (animateScale && focused) focusedScale else 1f,
-    label = "v3focus",
-  )
+  // 1.3.21：焦点变化只驱动绘制/图层阶段，不再写入组合期状态，避免整张卡片（含封面/文字）
+  // 因焦点移动而重组；缩放动画也改由 Animatable 在图层阶段读取，不触发重组。
+  val scale = remember { Animatable(1f) }
+  LaunchedEffect(animateScale, focusedScale) {
+    if (animateScale) {
+      snapshotFlow { focusState.value }.collect { isFocused ->
+        scale.animateTo(
+          targetValue = if (isFocused) focusedScale else 1f,
+          animationSpec = tween(durationMillis = 140),
+        )
+      }
+    }
+  }
   val interactionSource = remember { MutableInteractionSource() }
+  // 1.3.24：只在需要缩放动画（均衡/精致档）时才隔离图层；
+  // 流畅档没有缩放，独立 RenderNode 只会增加 GPU 离屏合成与显存带宽，
+  // 实测反而把焦点移动帧耗时从 ~51ms 拉高到 ~65ms，因此回退为共享显示列表。
   val motionModifier = if (animateScale) {
     Modifier.graphicsLayer {
-      scaleX = scale
-      scaleY = scale
+      scaleX = scale.value
+      scaleY = scale.value
     }
   } else {
     Modifier
@@ -146,16 +171,28 @@ internal fun V3FocusSurface(
   Box(
     modifier = modifier
       .then(motionModifier)
-      .clip(shape)
-      .background(if (focused) focusedBg else restingBg)
-      .border(
-        width = (if (focused) focusedBorderWidth else restingBorderWidth).dp,
-        color = if (focused) focusedBorderColor else restingBorderColor,
-        shape = shape,
-      )
-      .onFocusChanged { focusState ->
-        focused = focusState.isFocused
-        onFocusChanged(focusState.isFocused)
+      // 1.3.25：不再用 Modifier.clip(shape)（它会给每张卡片创建一个独立 GraphicsLayer/RenderNode），
+      // 改为在同一个绘制阶段用 Canvas clipPath 裁圆角；焦点变化仍然只改绘制属性、不重组。
+      .drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val outlinePath = Path().also { it.addOutline(outline) }
+        onDrawWithContent {
+          val isFocused = focusState.value
+          val contentScope = this
+          clipPath(outlinePath) {
+            drawRect(if (isFocused) focusedBg else restingBg)
+            contentScope.drawContent()
+          }
+          val borderWidth = (if (isFocused) focusedBorderWidth else restingBorderWidth).dp.toPx()
+          val borderColor = if (isFocused) focusedBorderColor else restingBorderColor
+          if (borderWidth > 0f) {
+            drawPath(outlinePath, borderColor, style = Stroke(width = borderWidth))
+          }
+        }
+      }
+      .onFocusChanged { focusStateValue ->
+        focusState.value = focusStateValue.isFocused
+        onFocusChanged(focusStateValue.isFocused)
       }
       .onPreviewKeyEvent { event ->
         if (
@@ -173,6 +210,13 @@ internal fun V3FocusSurface(
         interactionSource = interactionSource,
         indication = null,
         onClick = onClick,
+      )
+      .then(
+        if (accessibilityLabel != null) {
+          Modifier.clearAndSetSemantics { contentDescription = accessibilityLabel }
+        } else {
+          Modifier
+        },
       ),
     contentAlignment = contentAlignment,
     content = content,
@@ -190,8 +234,7 @@ internal fun V3BadgePill(
   if (text.isBlank()) return
   Box(
     modifier = modifier
-      .clip(RoundedCornerShape(999.dp))
-      .background(background)
+      .background(background, RoundedCornerShape(999.dp))
       .padding(horizontal = 6.dp, vertical = 2.5.dp),
   ) {
     Text(
@@ -212,8 +255,7 @@ internal fun V3Dot(alpha: Float = 0.45f, size: Int = 3) {
       .padding(horizontal = 4.dp)
       .width(size.dp)
       .height(size.dp)
-      .clip(RoundedCornerShape(999.dp))
-      .background(V3Colors.TextSecondary.copy(alpha = alpha)),
+      .background(V3Colors.TextSecondary.copy(alpha = alpha), RoundedCornerShape(999.dp)),
   )
 }
 
@@ -275,15 +317,13 @@ internal fun V3ProgressBar(
   Box(
     modifier = modifier
       .height(height.dp)
-      .clip(RoundedCornerShape(999.dp))
-      .background(Color(0x40FFFFFF)),
+      .background(Color(0x40FFFFFF), RoundedCornerShape(999.dp)),
   ) {
     Box(
       modifier = Modifier
         .fillMaxWidth(fraction.coerceIn(0.02f, 1f))
         .height(height.dp)
-        .clip(RoundedCornerShape(999.dp))
-        .background(V3Colors.Pink),
+        .background(V3Colors.Pink, RoundedCornerShape(999.dp)),
     )
   }
 }
@@ -293,8 +333,7 @@ internal fun V3ProgressBar(
 internal fun V3PosterPlaceholder(modifier: Modifier = Modifier, text: String = "加载中") {
   Box(
     modifier = modifier
-      .clip(RoundedCornerShape(12.dp))
-      .background(V3Colors.Card),
+      .background(V3Colors.Card, RoundedCornerShape(12.dp)),
     contentAlignment = Alignment.Center,
   ) {
     Text(text = text, color = V3Colors.TextTertiary, fontSize = 10.sp)
@@ -337,3 +376,4 @@ private fun UnusedSpacer() {
 
 private fun Modifier.size(value: androidx.compose.ui.unit.Dp): Modifier =
   this.then(Modifier.width(value).height(value))
+
