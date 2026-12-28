@@ -1482,8 +1482,8 @@ fun PlayerScreen(
     when {
       previewPositionMs != null -> commitPreviewSeek()
       activePanel != PlayerPanel.None -> activateFocusedPanelItem()
-      playbackPaused && !completionReported -> togglePlayback()
       controlsVisible -> activateFocusedControl()
+      playbackPaused && !completionReported -> togglePlayback()
       else -> showControls()
     }
   }

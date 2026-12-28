@@ -856,7 +856,6 @@ private fun SettingListRow(
       .fillMaxWidth()
       .height(25.dp)
       .focusRequester(focusRequester)
-      .onFocusChanged { if (it.isFocused) onSelected() }
       .onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown) {
           when (event.key) {
@@ -864,6 +863,7 @@ private fun SettingListRow(
             Key.DirectionUp -> if (isFirst) true else false
             Key.DirectionLeft -> onMoveLeftToNav()
             Key.DirectionRight -> {
+              onSelected()
               onRequestDetail()
               true
             }
