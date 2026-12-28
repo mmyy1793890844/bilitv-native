@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string]$ReleaseDir,
     [string]$Repo = "mmyy1793890844/bilitv-native",
     [string]$TokenFile = "",
-    [string]$Notes = ""
+    [string]$Notes = "",
+    [string]$TargetCommitish = "source"
 )
 $ErrorActionPreference = "Stop"
 
@@ -61,7 +62,7 @@ try {
     $release = Invoke-RestMethod -Method Patch -Uri "https://api.github.com/repos/$Repo/releases/$($release.id)" -Headers $auth -Body $patch -ContentType "application/json" -TimeoutSec 30
 } catch {
     if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
-    $body = @{ tag_name = $tag; name = $releaseName; body = $releaseNotes; draft = $false; prerelease = $false } | ConvertTo-Json -Depth 5
+    $body = @{ tag_name = $tag; target_commitish = $TargetCommitish; name = $releaseName; body = $releaseNotes; draft = $false; prerelease = $false } | ConvertTo-Json -Depth 5
     $release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$Repo/releases" -Headers $auth -Body $body -ContentType "application/json" -TimeoutSec 30
     Log "release created (id $($release.id))"
 }

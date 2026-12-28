@@ -1,6 +1,6 @@
 # BiliTVNative 开发进度
 
-最后更新：2026-11-14
+最后更新：2026-12-29
 
 ## 更新规则
 
@@ -12,9 +12,17 @@
 
 ## 当前状态
 
-当前阶段：真实二维码登录、首页、搜索、动态、历史、设置、点播播放器、字节跳动弹幕叠加层、空降助手、发布构建、TV 图标/横幅、主页主题、液态玻璃、设置重分组、搜索返回缓存、迷你进度条开关和关于展示面板均已接入；直播播放暂缓，后续单独评估。
+当前阶段（2026-12-29）：1.3.33（versionCode 251）已完成真机 13 项验收并通过，电视已关机；工程侧已补齐 Git 基线、源码托管、独立发布签名、构建脚本与 GitHub Release 发布脚本。历史计划中“直播暂缓 / 不做应用内更新”等描述已过时，当前功能与发布流程以 README 和本段为准。
 
-推荐下一项：围绕当前 UI 收尾做真机视觉/性能抽样，重点检查液态玻璃开启/关闭两条路径、设置/About 右侧面板、搜索播放返回、播放器侧栏列表和高弹幕播放。不要恢复常驻播放器 HUD，性能排查优先使用 `gfxinfo`、`meminfo`、日志和可删除的临时 instrumentation。
+## 2026-12-29 工程化基线（1.3.33）
+
+- 1.3.33 修复：移除设置里的焦点自动确认、自动刷新和简繁切换；修复搜索/片单/收藏“加载更多”焦点丢失；搜索分页改按接口 `hasMore` 判定，不再因原始页含非视频条目误判到底。
+- 验证：`:app:assembleRelease -PtargetAbi=armeabi-v7a` 与 `:app:testDebugUnitTest` 均通过；真机验收 13 项全部 PASS；AOT `speed-profile` 后冷启动 TotalTime 565 ms，crash/ANR 为空。
+- Git/源码：1.3.20～1.3.33 改动已提交并打 `v1.3.33` 标签；源码镜像推送到 `mmyy1793890844/bilitv-native` 的 `source` 分支，`v1.3.33` 标签指向 1.3.33 对应源码提交。
+- GitHub Release：`v1.3.33` 的 APK 与 `update.json` 已上传到 `mmyy1793890844/bilitv-native`，经下载回读 SHA-256 一致，`releases/latest/download/update.json` 已指向 v1.3.33（versionCode 251）。
+- 发布签名：从 `<local-keystore-dir>\keystore.properties` 读取独立密钥 `bilitv-release.keystore`（别名 `bilitv`），证书 SHA-256 `4D:3B:EF:FB:42:85:64:87:0E:A8:DC:DD:41:C1:A2:B6:42:2F:18:D1:48:8E:9B:20:D1:D4:7C:5D:01:3B:CF:E5` 与 1.3.33 安装包一致；切勿重新生成。新构建已用该配置验证通过。
+- 构建/发布：`build-release.bat` 默认只构建唯一启用的 `armeabi-v7a`，显式传 `arm64-v8a` 会提示未启用；新增 `tools/publish-github-release.ps1`，支持上传、下载回读 SHA-256 与 latest 校验。
+- 待办（后续）：清理 Git 历史中 54.6 MB 的 `.codex-traces/bilitv_mid_rows_trace.html`；拆分播放器超大文件；补充搜索分页/加载更多焦点/控制栏计时回归测试；清理旧版 `SearchScreen.kt` 与 `V3SearchScreen.kt` 并存问题。
 
 ## P0 项目决策与规则
 

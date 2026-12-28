@@ -169,13 +169,7 @@ Release 已启用 R8、资源裁剪、语言资源过滤和保守 Baseline Profi
 2. 运行 `.\gradlew.bat :app:testDebugUnitTest` 与真机回归验收。
 3. 运行 `.\build-release.bat`，把产物复制到 `release\<日期>_<说明>_<版本>\`，同时更新该目录的 `update.json`。
 4. 上传 NAS 并回读校验（沿用 `upload_nas_*.py` 流程）。
-5. 上传 GitHub Release 并自动回读 APK 的 SHA-256 与 `releases/latest/download/update.json`：
-
-```powershell
-.\tools\publish-github-release.ps1 -ReleaseDir "<local-release-dir>\<版本目录>"
-```
-
-6. 提交源码并打 tag、推送到自己的仓库：
+5. 先提交源码并打 tag、推送到自己的仓库：
 
 ```powershell
 git add -A
@@ -183,6 +177,12 @@ git commit -m "release: BiliTV Native <versionName> (code <versionCode>)"
 git tag -a v<versionName> -m "BiliTV Native <versionName> (versionCode <versionCode>)"
 git push mine main:source
 git push mine v<versionName>
+```
+
+6. 再上传 GitHub Release；脚本默认以 `source` 分支为 `target_commitish`，不会把 tag 误建到旧的 `main` 更新说明上，并自动回读 APK 的 SHA-256 与 `releases/latest/download/update.json`：
+
+```powershell
+.\tools\publish-github-release.ps1 -ReleaseDir "<local-release-dir>\<版本目录>"
 ```
 
 `tools\publish-github-release.ps1` 会读取环境变量 `GITHUB_TOKEN` / `GH_TOKEN`，未设置时读取本机现有的 GitHub 凭据文件；不会把 token 写入仓库。
