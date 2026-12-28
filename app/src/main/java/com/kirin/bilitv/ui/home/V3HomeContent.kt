@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,108 +74,120 @@ internal fun V3RecommendContent(
   // 精选给出的 20~40 条全部铺开，不再只截 8 条；「为你推荐」使用 PGC 时，UP 主视频从剩余 UGC 里取。
   val upVideos = if (mixedPgc.isNotEmpty()) rest else rest.drop(4)
   val upRows = upVideos.chunked(4)
-  val scrollState = rememberScrollState()
 
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .verticalScroll(scrollState),
-  ) {
-    // 顶部双卡：主推荐 + 继续观看
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-      HeroBannerCard(
-        video = hero,
-        modifier = Modifier.weight(1.66f),
-        focusRequester = firstItemFocusRequester,
-        onMoveLeftToNav = onMoveLeftToNav,
-        onFocusUp = onFocusUp,
-        onPlay = { hero?.let(onPlayVideo) },
-        onRefresh = onRefresh,
-      )
-      ContinueWatchingPanel(
-        video = historyVideo,
-        loading = historyLoading,
-        isLoggedIn = isLoggedIn,
-        modifier = Modifier.weight(0.9f),
-        onFocusUp = onFocusUp,
-        onPlay = { historyVideo?.let(onContinueVideo) },
-      )
+  // Phase 2 性能改造：原 Column + verticalScroll 会一次性组合 43+ 张卡片和封面请求，
+  // 2GB 电视实测 PSS 336MB / Graphics 144MB。改为 LazyColumn 行级懒组合，只组合屏幕内 2~3 行。
+  LazyColumn(modifier = Modifier.fillMaxSize()) {
+    item(key = "v3-rec-top") {
+      // 顶部双卡：主推荐 + 继续观看
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+      ) {
+        HeroBannerCard(
+          video = hero,
+          modifier = Modifier.weight(1.66f),
+          focusRequester = firstItemFocusRequester,
+          onMoveLeftToNav = onMoveLeftToNav,
+          onFocusUp = onFocusUp,
+          onPlay = { hero?.let(onPlayVideo) },
+          onRefresh = onRefresh,
+        )
+        ContinueWatchingPanel(
+          video = historyVideo,
+          loading = historyLoading,
+          isLoggedIn = isLoggedIn,
+          modifier = Modifier.weight(0.9f),
+          onFocusUp = onFocusUp,
+          onPlay = { historyVideo?.let(onContinueVideo) },
+        )
+      }
+      Spacer(Modifier.height(13.dp))
     }
-    Spacer(Modifier.height(13.dp))
 
     // 为你推荐：电影 / 纪录片 / 动画混排，4 列横版
-    V3SectionHeading(
-      title = "为你推荐",
-      subtitle = if (mixedPgc.isNotEmpty()) "电影、纪录片与动画混排，不再只有动漫" else "根据你的观看口味推荐",
-    )
-    Spacer(Modifier.height(7.dp))
+    item(key = "v3-rec-heading") {
+      V3SectionHeading(
+        title = "为你推荐",
+        subtitle = if (mixedPgc.isNotEmpty()) "电影、纪录片与动画混排，不再只有动漫" else "根据你的观看口味推荐",
+      )
+      Spacer(Modifier.height(7.dp))
+    }
 
     val recColumns = 4
-    if (mixedPgc.isNotEmpty()) {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        mixedPgc.take(recColumns).forEachIndexed { col, item ->
-          V3MixedPosterCard(
-            item = item,
-            modifier = Modifier.weight(1f),
-            moveLeftToNav = col == 0,
-            onMoveLeftToNav = onMoveLeftToNav,
-          )
-        }
-      }
-    } else {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        mixedUgc.forEachIndexed { col, video ->
-          V3UpVideoCard(
-            video = video,
-            modifier = Modifier.weight(1f),
-            category = video.badge.ifBlank { "推荐" },
-            moveLeftToNav = col == 0,
-            onMoveLeftToNav = onMoveLeftToNav,
-            onFocusDown = null,
-            onClick = { onPlayVideo(video) },
-          )
-        }
-      }
-    }
-    Spacer(Modifier.height(13.dp))
-
-    // 热门 UP 主视频：全部铺开，按 4 列排；最后一行再按 DOWN 不再落进侧栏「我的」。
-    V3SectionHeading(
-      title = "热门 UP 主视频",
-      subtitle = "共 ${upVideos.size} 条 · 生活 / 纪实 / 音乐 / 日常",
-    )
-    Spacer(Modifier.height(7.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-      upRows.forEachIndexed { rowIndex, rowItems ->
-        val isLastRow = rowIndex == upRows.lastIndex
+    item(key = "v3-rec-mixed") {
+      if (mixedPgc.isNotEmpty()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          rowItems.forEachIndexed { col, video ->
+          mixedPgc.take(recColumns).forEachIndexed { col, item ->
+            V3MixedPosterCard(
+              item = item,
+              modifier = Modifier.weight(1f),
+              moveLeftToNav = col == 0,
+              onMoveLeftToNav = onMoveLeftToNav,
+            )
+          }
+        }
+      } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          mixedUgc.forEachIndexed { col, video ->
             V3UpVideoCard(
               video = video,
               modifier = Modifier.weight(1f),
-              category = video.badge.ifBlank { "UP 主" },
+              category = video.badge.ifBlank { "推荐" },
               moveLeftToNav = col == 0,
               onMoveLeftToNav = onMoveLeftToNav,
-              onFocusDown = if (isLastRow) ({ true }) else null,
+              onFocusDown = null,
               onClick = { onPlayVideo(video) },
             )
           }
-          repeat(recColumns - rowItems.size) {
-            Spacer(Modifier.weight(1f))
-          }
+        }
+      }
+      Spacer(Modifier.height(13.dp))
+    }
+
+    // 热门 UP 主视频：全部铺开，按 4 列排；最后一行再按 DOWN 不再落进侧栏「我的」。
+    item(key = "v3-rec-up-heading") {
+      V3SectionHeading(
+        title = "热门 UP 主视频",
+        subtitle = "共 ${upVideos.size} 条 · 生活 / 纪实 / 音乐 / 日常",
+      )
+      Spacer(Modifier.height(7.dp))
+    }
+
+    itemsIndexed(
+      items = upRows,
+      key = { rowIndex, rowItems -> "v3-rec-up-$rowIndex-${rowItems.firstOrNull()?.bvid.orEmpty()}" },
+    ) { rowIndex, rowItems ->
+      val isLastRow = rowIndex == upRows.lastIndex
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        rowItems.forEachIndexed { col, video ->
+          V3UpVideoCard(
+            video = video,
+            modifier = Modifier.weight(1f),
+            category = video.badge.ifBlank { "UP 主" },
+            moveLeftToNav = col == 0,
+            onMoveLeftToNav = onMoveLeftToNav,
+            onFocusDown = if (isLastRow) ({ true }) else null,
+            onClick = { onPlayVideo(video) },
+          )
+        }
+        repeat(recColumns - rowItems.size) {
+          Spacer(Modifier.weight(1f))
         }
       }
     }
-    Spacer(Modifier.height(10.dp))
-    Text(
-      text = "已加载 ${videos.size} 条推荐 · 下翻还会继续补充",
-      color = V3Colors.TextTertiary,
-      fontSize = 8.sp,
-          )
-    Spacer(Modifier.height(8.dp))
+
+    item(key = "v3-rec-footer") {
+      Text(
+        text = "已加载 ${videos.size} 条推荐 · 下翻还会继续补充",
+        color = V3Colors.TextTertiary,
+        fontSize = 8.sp,
+        modifier = Modifier.padding(top = 10.dp, bottom = 8.dp),
+      )
+    }
   }
 }
 
@@ -735,15 +749,12 @@ internal fun V3HotContent(
   onPlayVideo: (VideoSummary) -> Unit,
   onRefresh: () -> Unit,
 ) {
-  val scrollState = rememberScrollState()
   val ranked = videos
   val rankedRows = ranked.chunked(3)
   val refreshFocusRequester = remember { FocusRequester() }
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .verticalScroll(scrollState),
-  ) {
+  // Phase 2 性能改造：60 条热门一次全量组合 → LazyColumn 行级懒组合（仅组合可见 2~3 行）。
+  LazyColumn(modifier = Modifier.fillMaxSize()) {
+    item(key = "v3-hot-summary") {
     // 全站热门摘要条
     Box(
       modifier = Modifier
@@ -836,8 +847,9 @@ internal fun V3HotContent(
         }
       }
     }
+    }
+    item(key = "v3-hot-heading") {
     Spacer(Modifier.height(11.dp))
-
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.Bottom,
@@ -854,44 +866,51 @@ internal fun V3HotContent(
               )
     }
     Spacer(Modifier.height(7.dp))
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      rankedRows.forEachIndexed { rowIndex, rowItems ->
-        val isLastRow = rowIndex == rankedRows.lastIndex
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-          rowItems.forEachIndexed { col, video ->
-            val rank = rowIndex * 3 + col + 1
-            val focusUpAction: (() -> Boolean)? = if (rowIndex == 0) {
-              ({ runCatching { refreshFocusRequester.requestFocus() }.isSuccess })
-            } else {
-              null
-            }
-            val focusDownAction: (() -> Boolean)? = if (isLastRow) ({ true }) else null
-            V3HotRankCard(
-              rank = rank,
-              video = video,
-              modifier = Modifier.weight(1f),
-              focusRequester = if (rank == 1) firstItemFocusRequester else null,
-              moveLeftToNav = col == 0,
-              onMoveLeftToNav = onMoveLeftToNav,
-              onFocusUp = focusUpAction,
-              onFocusDown = focusDownAction,
-              onClick = { onPlayVideo(video) },
-            )
+    itemsIndexed(
+      items = rankedRows,
+      key = { rowIndex, rowItems -> "v3-hot-row-$rowIndex-${rowItems.firstOrNull()?.bvid.orEmpty()}" },
+    ) { rowIndex, rowItems ->
+      val isLastRow = rowIndex == rankedRows.lastIndex
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+      ) {
+        rowItems.forEachIndexed { col, video ->
+          val rank = rowIndex * 3 + col + 1
+          val focusUpAction: (() -> Boolean)? = if (rowIndex == 0) {
+            ({ runCatching { refreshFocusRequester.requestFocus() }.isSuccess })
+          } else {
+            null
           }
-          repeat(3 - rowItems.size) {
-            Spacer(Modifier.weight(1f))
-          }
+          val focusDownAction: (() -> Boolean)? = if (isLastRow) ({ true }) else null
+          V3HotRankCard(
+            rank = rank,
+            video = video,
+            modifier = Modifier.weight(1f),
+            focusRequester = if (rank == 1) firstItemFocusRequester else null,
+            moveLeftToNav = col == 0,
+            onMoveLeftToNav = onMoveLeftToNav,
+            onFocusUp = focusUpAction,
+            onFocusDown = focusDownAction,
+            onClick = { onPlayVideo(video) },
+          )
+        }
+        repeat(3 - rowItems.size) {
+          Spacer(Modifier.weight(1f))
         }
       }
     }
-    Spacer(Modifier.height(10.dp))
-    Text(
-      text = "已显示 ${ranked.size} 条热门 · 下翻到末尾仍停留本页，不会跳到侧栏",
-      color = V3Colors.TextTertiary,
-      fontSize = 8.sp,
-          )
-    Spacer(Modifier.height(8.dp))
+
+    item(key = "v3-hot-footer") {
+      Text(
+        text = "已显示 ${ranked.size} 条热门 · 下翻到末尾仍停留本页，不会跳到侧栏",
+        color = V3Colors.TextTertiary,
+        fontSize = 8.sp,
+        modifier = Modifier.padding(top = 10.dp, bottom = 8.dp),
+      )
+    }
   }
 }
 

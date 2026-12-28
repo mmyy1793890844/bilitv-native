@@ -561,6 +561,31 @@ fun PlayerScreen(
     )
   }
 
+  /**
+   * Phase 2：控件隐藏/预览态下按左右键——短按 ±10s 直接 seek 并提交，长按按
+   * 10s → 30s → 60s 逐级加速；不再进入“只预览、必须再按 OK”的状态。
+   */
+  fun seekDirectlyFromRemote(direction: Int) {
+    val maxDuration = maxDurationMs().takeIf { it > 0L } ?: Long.MAX_VALUE
+    val basePosition = previewPositionMs
+      ?: player.currentPosition.takeIf { it >= 0L }
+      ?: playbackPositionState.longValue
+    val step = seekAccelerator.nextStep(maxDurationMs(), SystemClock.elapsedRealtime())
+    val signedDelta = if (direction < 0) -step.deltaMs else step.deltaMs
+    val target = (basePosition + signedDelta).coerceIn(0L, maxDuration)
+    player.seekTo(target)
+    playbackPositionState.longValue = target
+    danmakuSyncToken += 1L
+    previewPositionMs = null
+    activePanel = PlayerPanel.None
+    if (seekLogCount++ < SeekLogLimit) {
+      android.util.Log.i(
+        SeekLogTag,
+        "seek_direct mult=${step.multiplier} delta=${step.deltaMs} base=$basePosition target=$target",
+      )
+    }
+  }
+
   fun commitPreviewSeek(revealControls: Boolean = controlsVisible || progressFocused) {
     val target = previewPositionMs ?: return
     // 一次拖动结束，加速倍数归零，下次单按回到 ×1。
@@ -1400,10 +1425,10 @@ fun PlayerScreen(
 
   fun activateFocusedControl() {
     when (focusedControl) {
-      // vc149：鼠标/触摸点按点赞键 = 短按点赞；长按三连走遥控器按键路径（onPressStart/End）。
-      // UIUX-02：三连保持不变——短按点赞，长按由按键路径弹菜单。
+      // Phase 2：三个互动动作全部单击直接执行，长按不再承载隐藏功能。
       PlayerControl.Like -> tripleActions.toggleLike()
-      // UIUX-02：第 1 项视频播放/暂停。
+      PlayerControl.Coin -> tripleActions.openCoinPanel()
+      PlayerControl.Favorite -> tripleActions.toggleFavorite()
       PlayerControl.PlayPause -> togglePlayback()
       // UIUX-02：第 3 项弹幕开关。
       PlayerControl.Danmaku -> {
@@ -1938,7 +1963,8 @@ fun PlayerScreen(
   }
 
   LaunchedEffect(previewPositionMs, seekPreviewSpritesEnabled, touchSeekActive) {
-    if (previewPositionMs != null && !seekPreviewSpritesEnabled && !touchSeekActive) {
+    // Phase 2：拖动/预览无论雪碧图是否开启都在 300ms 后自动提交，避免预览态停住不走。
+    if (previewPositionMs != null && !touchSeekActive) {
       delay(BiliMotion.PlayerSeekPreviewAutoCommitMs)
       commitPreviewSeek()
     }
@@ -1951,23 +1977,13 @@ fun PlayerScreen(
       .focusRequester(controlsFocusRequester)
       .focusable()
       .onPreviewKeyEvent { event ->
-        val isConfirmKey = event.key == Key.DirectionCenter ||
-          event.key == Key.Enter ||
-          event.key == Key.NumPadEnter
-        // vc149：长按点赞键要看「松手」，所以确认键的 KeyUp 必须在这里消费掉。
-        if (event.type == KeyEventType.KeyUp) {
-          if (isConfirmKey && (
-              tripleActions.menuVisible ||
-                (!progressFocused && focusedControl == PlayerControl.Like)
-              )
-          ) {
-            tripleActions.onPressEnd(armShortLike = true)
-            return@onPreviewKeyEvent true
-          }
-          return@onPreviewKeyEvent false
-        }
+        // Phase 2：长按三连已移除，确认键不再需要 KeyUp 配对；把长按/重复 KeyDown 当作一次普通点击处理。
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
+        }
+        if (event.key == Key.Menu && tripleActions.canUndoNotice) {
+          tripleActions.undoNotice()
+          return@onPreviewKeyEvent true
         }
         if (completionPrompt != null) {
           return@onPreviewKeyEvent when (event.key) {
@@ -2030,34 +2046,30 @@ fun PlayerScreen(
         if (playerState !is PlayerScreenState.Ready && event.key != Key.Back) {
           return@onPreviewKeyEvent false
         }
-        // vc149：三连菜单打开时，方向键只在菜单三项内移动，上下/返回直接收起菜单并恢复播放。
+        // 投币选择面板打开时，左右只切 1/2 枚，确认提交，返回取消。
         if (tripleActions.menuVisible) {
           return@onPreviewKeyEvent when (event.key) {
             Key.Back -> {
-              tripleActions.closeMenu()
+              tripleActions.closeCoinPanel()
               true
             }
             Key.DirectionLeft -> {
-              tripleActions.onMenuMove(-1)
+              tripleActions.onCoinPanelMove(-1)
               true
             }
             Key.DirectionRight -> {
-              tripleActions.onMenuMove(1)
+              tripleActions.onCoinPanelMove(1)
               true
             }
             Key.DirectionUp,
             Key.DirectionDown -> {
-              tripleActions.closeMenu()
+              tripleActions.closeCoinPanel()
               true
             }
             Key.DirectionCenter,
             Key.Enter,
             Key.NumPadEnter -> {
-              if (tripleActions.menuIndex == TripleMenuLikeIndex) {
-                tripleActions.onPressStart(armShortLike = true)
-              } else {
-                tripleActions.activateMenuItem()
-              }
+              tripleActions.confirmCoinPanel()
               true
             }
             else -> true
@@ -2069,21 +2081,21 @@ fun PlayerScreen(
             true
           }
           Key.Menu -> {
-            toggleControlsFromRemoteMenu()
+            // Phase 2：菜单键唤起上下文操作面板（画质 / 弹幕 / 倍速 / 选集 / UP主 / 相关）；已打开时返回收起。
+            if (activePanel == PlayerPanel.None) {
+              previewPositionMs = null
+              controlsVisible = true
+              openPanel(PlayerPanel.Main)
+            } else {
+              closePanelOrControls()
+            }
             true
           }
           Key.DirectionCenter,
           Key.Enter,
           Key.NumPadEnter -> {
-            // vc149：点赞键的按下先进入长按判定（380ms 后弹菜单并充能），松手由 KeyUp 分支决定是短按点赞还是取消。
-            if (controlsVisible &&
-              !progressFocused &&
-              activePanel == PlayerPanel.None &&
-              previewPositionMs == null &&
-              focusedControl == PlayerControl.Like
-            ) {
-              tripleActions.onPressStart(armShortLike = true)
-            } else if (controlsVisible || activePanel != PlayerPanel.None || previewPositionMs != null) {
+            // Phase 2：OK 键语义唯一——控制层激活当前焦点项；视频区切换播放/暂停。
+            if (controlsVisible || activePanel != PlayerPanel.None || previewPositionMs != null) {
               activateFocusedOverlay()
             } else {
               togglePlayback()
@@ -2112,10 +2124,10 @@ fun PlayerScreen(
                   else -> closePanelOrControls()
                 }
               }
-              previewPositionMs != null -> updatePreviewSeek(-SeekStepMs)
+              previewPositionMs != null -> seekDirectlyFromRemote(-1)
               progressFocused -> updatePreviewSeek(-SeekStepMs, revealControls = true)
               controlsVisible -> moveFocusedControl(-1)
-              else -> updatePreviewSeek(-SeekStepMs, revealControls = false)
+              else -> seekDirectlyFromRemote(-1)
             }
             true
           }
@@ -2132,10 +2144,10 @@ fun PlayerScreen(
                   }
                 }
               }
-              previewPositionMs != null -> updatePreviewSeek(SeekStepMs)
+              previewPositionMs != null -> seekDirectlyFromRemote(1)
               progressFocused -> updatePreviewSeek(SeekStepMs, revealControls = true)
               controlsVisible -> moveFocusedControl(1)
-              else -> updatePreviewSeek(SeekStepMs, revealControls = false)
+              else -> seekDirectlyFromRemote(1)
             }
             true
           }

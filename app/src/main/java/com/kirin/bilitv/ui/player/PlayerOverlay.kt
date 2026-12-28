@@ -106,13 +106,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * UIUX-02：两界面唯一的一套播放控件语义，顺序固定为
- * 左「播放/暂停」→「点赞（短按点赞 / 长按三连）」→「弹幕开关」→「内容入口（选集 / UP主视频）」→ 右「设置」。
+ * UIUX-02 / Phase 2：两界面唯一的一套播放控件语义，顺序固定为
+ * 左「播放/暂停」→「点赞」→「投币」→「收藏」→「弹幕开关」→「内容入口（选集 / UP主视频）」→ 右「设置」。
+ * 三个互动动作全部单击直接执行；长按不再承载任何隐藏功能（旧「长按三连」已移除）。
  * 画质、倍速从控件行移除，仍在设置面板里调；内容入口是选集与 UP 主视频两行，复用原有数据，不新增数据源。
  */
 internal enum class PlayerControl {
   PlayPause,
   Like,
+  Coin,
+  Favorite,
   Danmaku,
   Content,
   Settings,
@@ -121,10 +124,10 @@ internal enum class PlayerControl {
   ;
 
   companion object {
-    /** 精选页/旧版保持五项语义，不改变已验收的换一批布局。 */
-    val LegacyControls = listOf(PlayPause, Like, Danmaku, Content, Settings)
-    /** TV 播放器六项：播放 / 点赞 / 弹幕 / 版本·选集 / 播放设置 / 下一部。 */
-    val TvControls = listOf(PlayPause, Like, Danmaku, Content, Settings, Next)
+    /** 精选页/旧版保持原五项语义并扩展为点赞/投币/收藏三键。 */
+    val LegacyControls = listOf(PlayPause, Like, Coin, Favorite, Danmaku, Content, Settings)
+    /** TV 播放器：播放 / 点赞 / 投币 / 收藏 / 弹幕 / 版本·选集 / 播放设置 / 下一部。 */
+    val TvControls = listOf(PlayPause, Like, Coin, Favorite, Danmaku, Content, Settings, Next)
   }
 }
 
@@ -1058,9 +1061,10 @@ private fun PlayerBottomOverlay(
       PlayerControlRow(
         playing = playing,
         liked = tripleActions.liked,
+        coinCount = tripleActions.coinCount,
+        favorited = tripleActions.favorited,
         danmakuEnabled = danmakuSettings.enabled,
         focusedControl = if (progressFocused) null else focusedControl,
-        chargeProgress = tripleActions.chargeProgress,
         onActivate = onControlActivated,
         controls = PlayerControl.TvControls,
       )
@@ -1123,9 +1127,11 @@ private fun PlayerQuickPill(
 internal fun PlayerControlRow(
   playing: Boolean,
   liked: Boolean,
+  coinCount: Int = 0,
+  favorited: Boolean = false,
   danmakuEnabled: Boolean,
   focusedControl: PlayerControl?,
-  chargeProgress: Float,
+  @Suppress("UNUSED_PARAMETER") chargeProgress: Float = -1f,
   onActivate: (PlayerControl) -> Unit,
   modifier: Modifier = Modifier,
   // 精选页专用：控件行末尾追加一个「换一批」按钮。普通播放页没有这个概念，默认不显示。
@@ -1144,12 +1150,21 @@ internal fun PlayerControlRow(
       val primary = control == PlayerControl.PlayPause
       val active = when (control) {
         PlayerControl.Like -> liked
+        PlayerControl.Coin -> coinCount > 0
+        PlayerControl.Favorite -> favorited
         PlayerControl.Danmaku -> danmakuEnabled
         else -> false
       }
+      val disabled = control == PlayerControl.Coin && coinCount >= 2
       val label = when (control) {
         PlayerControl.PlayPause -> if (playing) "暂停" else "播放"
         PlayerControl.Like -> if (liked) "已点赞" else "点赞"
+        PlayerControl.Coin -> when {
+          coinCount >= 2 -> "今日已投"
+          coinCount > 0 -> "已投 $coinCount 币"
+          else -> "投币"
+        }
+        PlayerControl.Favorite -> if (favorited) "已收藏" else "收藏"
         PlayerControl.Danmaku -> stringResource(control.labelRes) + " · " + stringResource(
           if (danmakuEnabled) R.string.player_value_on else R.string.player_value_off,
         )
@@ -1162,22 +1177,15 @@ internal fun PlayerControlRow(
       } else {
         control.iconRes
       }
-      Box(contentAlignment = Alignment.Center) {
-        PlayerPillButton(
-          iconRes = iconRes,
-          label = label,
-          primary = primary,
-          active = active,
-          focused = focused,
-          onClick = { onActivate(control) },
-        )
-        if (control == PlayerControl.Like && chargeProgress >= 0f) {
-          TripleChargeRing(
-            progress = chargeProgress,
-            modifier = Modifier.size(40.dp),
-          )
-        }
-      }
+      PlayerPillButton(
+        iconRes = iconRes,
+        label = label,
+        primary = primary,
+        active = active,
+        disabled = disabled,
+        focused = focused,
+        onClick = { onActivate(control) },
+      )
     }
     if (showRefresh) {
       PlayerPillButton(
@@ -1200,8 +1208,14 @@ private fun PlayerPillButton(
   primary: Boolean,
   active: Boolean,
   focused: Boolean,
+  disabled: Boolean = false,
   onClick: () -> Unit,
 ) {
+  val iconPulse by animateFloatAsState(
+    targetValue = if (active) ActiveIconPulseScale else 1f,
+    animationSpec = tween(durationMillis = ActiveIconPulseMs, easing = BiliMotion.FocusEasing),
+    label = "player-pill-icon-pulse",
+  )
   val shape = RoundedCornerShape(9.dp)
   val scale by animateFloatAsState(
     targetValue = if (focused) 1.05f else 1f,
@@ -1227,6 +1241,7 @@ private fun PlayerPillButton(
     label = "player-pill-border",
   )
   val contentColor = when {
+    disabled -> Color(0x99FFFFFF)
     primary -> Color(0xFF2A0B15)
     focused -> Color(0xFFFFFFFF)
     active -> Color(0xFFFFA8C4)
@@ -1238,6 +1253,7 @@ private fun PlayerPillButton(
       .graphicsLayer {
         scaleX = scale
         scaleY = scale
+        alpha = if (disabled) DisabledPillAlpha else 1f
       }
       .clip(shape)
       .then(
@@ -1267,7 +1283,12 @@ private fun PlayerPillButton(
       painter = painterResource(iconRes),
       contentDescription = label,
       tint = contentColor,
-      modifier = Modifier.size(14.dp),
+      modifier = Modifier
+        .size(14.dp)
+        .graphicsLayer {
+          scaleX = if (active) iconPulse else 1f
+          scaleY = if (active) iconPulse else 1f
+        },
     )
     Text(
       text = label,
@@ -2959,6 +2980,8 @@ private val PlayerControl.iconRes: Int
   @DrawableRes
   get() = when (this) {
     PlayerControl.Like -> R.drawable.ic_player_like
+    PlayerControl.Coin -> R.drawable.ic_player_coin
+    PlayerControl.Favorite -> R.drawable.ic_player_favorite
     PlayerControl.PlayPause -> R.drawable.ic_player_play
     PlayerControl.Danmaku -> R.drawable.ic_player_danmaku
     PlayerControl.Content -> R.drawable.ic_player_playlist
@@ -2969,12 +2992,18 @@ private val PlayerControl.iconRes: Int
 private val PlayerControl.labelRes: Int
   get() = when (this) {
     PlayerControl.Like -> R.string.player_control_like
+    PlayerControl.Coin -> R.string.player_triple_coin
+    PlayerControl.Favorite -> R.string.player_triple_favorite
     PlayerControl.PlayPause -> R.string.player_control_play_pause
     PlayerControl.Danmaku -> R.string.player_control_danmaku
     PlayerControl.Content -> R.string.player_control_content
     PlayerControl.Settings -> R.string.player_control_settings
     PlayerControl.Next -> R.string.player_control_next
   }
+
+private const val ActiveIconPulseMs = 300
+private const val ActiveIconPulseScale = 1.12f
+private const val DisabledPillAlpha = 0.55f
 
 private val PlayerTouchAction.iconRes: Int
   @DrawableRes

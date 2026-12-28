@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +41,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,10 +66,12 @@ import com.kirin.bilitv.ui.home.V3PillButton
 import com.kirin.bilitv.ui.theme.V3Colors
 import kotlinx.coroutines.launch
 
-private enum class SettingGroup(val label: String) {
-  Playback("播放设置"),
-  Interface("UI · 交互"),
-  System("系统"),
+private enum class SettingGroup(val label: String, val hint: String) {
+  Common("常用", "最常用的 8 项，打开就能改"),
+  PlaybackAdvanced("高级 · 播放", "解码、预览与片尾行为"),
+  InterfaceAdvanced("高级 · 界面与交互", "显示、自动化与辅助"),
+  Storage("高级 · 存储", "缓存占用与清理"),
+  Developer("开发者", "版本号连按 5 次解锁"),
 }
 
 private enum class SettingItem(
@@ -76,27 +80,36 @@ private enum class SettingItem(
   val iconRes: Int,
   val summary: String,
 ) {
-  Quality(SettingGroup.Playback, "默认画质", R.drawable.ic_player_hd, "打开视频时默认选择的清晰度。默认已调到最高，有 4K / 1080P 高码率时优先最高。"),
-  Codec(SettingGroup.Playback, "解码器", R.drawable.ic_player_settings, "决定播放器优先使用的视频解码方式；自动会按片源与本机硬解能力挑选。"),
-  AutoPlay(SettingGroup.Playback, "自动连播", R.drawable.ic_player_play, "一集播完后是否自动续播下一集，以及播完后的倒计时确认秒数。"),
-  SeekSprites(SettingGroup.Playback, "快进预览雪碧图", R.drawable.ic_player_speed, "拖动进度条时显示画面缩略图；关闭可省流量、减少解码压力。"),
-  AirJump(SettingGroup.Playback, "空降助手", R.drawable.ic_player_calendar, "默认关闭；开启后只跳过已标记的广告/赞助片段，不再跳过片头片尾，进度条会标出范围。"),
-  ExitConfirm(SettingGroup.Playback, "退出二次确认", R.drawable.ic_player_check, "播放中按返回时先暂停并确认，避免误触退出。"),
-  FeaturedCompletion(SettingGroup.Playback, "精选播完行为", R.drawable.ic_player_related, "精选页一条视频播完后的动作：循环、自动下一条或手动选择。"),
+  Quality(SettingGroup.Common, "默认画质", R.drawable.ic_player_hd, "打开视频时默认选择的清晰度。默认已调到最高，有 4K / 1080P 高码率时优先最高。"),
+  AutoPlay(SettingGroup.Common, "自动连播", R.drawable.ic_player_play, "一集播完后是否自动续播下一集，以及播完后的倒计时确认秒数。"),
+  Performance(SettingGroup.Common, "效果档位", R.drawable.ic_player_speed, "三档画面效果：流畅优先保证不卡，标准均衡，高级开启玻璃卡片与更细腻动效。"),
+  Theme(SettingGroup.Common, "主页主题", R.drawable.ic_player_favorite, "切换首页背景与玻璃卡片的氛围色，V3 组件保持粉色识别。"),
+  Clock(SettingGroup.Common, "显示时间", R.drawable.ic_player_calendar, "在页面顶部右侧显示当前时间与星期。"),
+  MiniProgress(SettingGroup.Common, "迷你进度条", R.drawable.ic_player_duration, "在播放卡片底部显示上次看到的进度，继续观看更直观。"),
+  HomeSections(SettingGroup.Common, "首页分区", R.drawable.ic_player_playlist, "选择首页顶部显示哪些分区；关闭的分区仍可从侧栏或搜索进入。"),
+  About(SettingGroup.Common, "关于与更新", R.drawable.ic_player_settings, "查看当前版本、检查应用更新；版本号连按 5 次可开启开发者选项。"),
 
-  Performance(SettingGroup.Interface, "效果档位", R.drawable.ic_player_speed, "三档画面效果：流畅优先保证不卡，标准均衡，高级开启玻璃卡片与更细腻动效。"),
-  LiquidGlass(SettingGroup.Interface, "液态玻璃卡片", R.drawable.ic_player_speed_boost, "高级档位下为卡片增加实时模糊玻璃质感，仅推荐机型开启。"),
-  Theme(SettingGroup.Interface, "主页主题", R.drawable.ic_player_favorite, "切换首页背景与玻璃卡片的氛围色，V3 组件保持粉色识别。"),
-  Language(SettingGroup.Interface, "简繁转换", R.drawable.ic_player_subtitles, "把界面与视频标题在简体、香港繁体、台湾繁体之间转换。"),
-  Clock(SettingGroup.Interface, "显示时间", R.drawable.ic_player_calendar, "在页面顶部右侧显示当前时间与星期。"),
-  MiniProgress(SettingGroup.Interface, "迷你进度条", R.drawable.ic_player_duration, "在播放卡片底部显示上次看到的进度，继续观看更直观。"),
-  AutoReturnHome(SettingGroup.Interface, "播完回首页", R.drawable.ic_player_refresh, "自动连播判定播完后，直接回到推荐首页而不是停在片尾。"),
-  AutoConfirm(SettingGroup.Interface, "焦点自动确认", R.drawable.ic_player_play, "焦点落到侧栏项或分区标签就立即切换；关闭后需要按确认键，防误触。"),
-  AutoRefresh(SettingGroup.Interface, "切换自动刷新", R.drawable.ic_player_refresh, "每次切回页面时自动刷新内容；仅在开启「焦点自动确认」时生效。"),
-  HomeSections(SettingGroup.Interface, "首页分区", R.drawable.ic_player_playlist, "选择首页顶部显示哪些分区；关闭的分区仍可从侧栏或搜索进入。"),
+  Codec(SettingGroup.PlaybackAdvanced, "解码器", R.drawable.ic_player_settings, "决定播放器优先使用的视频解码方式；自动会按片源与本机硬解能力挑选。"),
+  SeekSprites(SettingGroup.PlaybackAdvanced, "快进预览雪碧图", R.drawable.ic_player_speed, "拖动进度条时显示画面缩略图；关闭可省流量、减少解码压力。"),
+  AirJump(SettingGroup.PlaybackAdvanced, "空降助手", R.drawable.ic_player_calendar, "默认关闭；开启后只跳过已标记的广告/赞助片段，不再跳过片头片尾，进度条会标出范围。"),
+  ExitConfirm(SettingGroup.PlaybackAdvanced, "退出二次确认", R.drawable.ic_player_check, "播放中按返回时先暂停并确认，避免误触退出。"),
+  FeaturedCompletion(SettingGroup.PlaybackAdvanced, "精选播完行为", R.drawable.ic_player_related, "精选页一条视频播完后的动作：循环、自动下一条或手动选择。"),
 
-  About(SettingGroup.System, "关于与更新", R.drawable.ic_player_settings, "查看当前版本、检查应用更新。更新包会先校验签名与哈希再安装。"),
-  Cache(SettingGroup.System, "清除缓存", R.drawable.ic_player_refresh, "清理封面缩略图、播放器缓冲与临时文件，不会退出登录或删除片单。"),
+  LiquidGlass(SettingGroup.InterfaceAdvanced, "液态玻璃卡片", R.drawable.ic_player_speed_boost, "高级档位下为卡片增加实时模糊玻璃质感，仅推荐机型开启。"),
+  AutoReturnHome(SettingGroup.InterfaceAdvanced, "播完回首页", R.drawable.ic_player_refresh, "自动连播判定播完后，直接回到推荐首页而不是停在片尾。"),
+  AutoConfirm(SettingGroup.InterfaceAdvanced, "焦点自动确认", R.drawable.ic_player_play, "焦点落到侧栏项或分区标签就立即切换；关闭后需要按确认键，防误触。"),
+  AutoRefresh(SettingGroup.InterfaceAdvanced, "切换自动刷新", R.drawable.ic_player_refresh, "每次切回页面时自动刷新内容；仅在开启「焦点自动确认」时生效。"),
+
+  Cache(SettingGroup.Storage, "清除缓存", R.drawable.ic_player_refresh, "清理封面缩略图、播放器缓冲与临时文件，不会退出登录或删除片单。"),
+
+  Language(SettingGroup.Developer, "简繁转换", R.drawable.ic_player_subtitles, "把界面与视频标题在简体、香港繁体、台湾繁体之间转换。"),
+}
+
+private val CommonSettingItems = SettingItem.entries.filter { it.group == SettingGroup.Common }
+private val AdvancedSettingItems = SettingItem.entries.filter {
+  it.group == SettingGroup.PlaybackAdvanced ||
+    it.group == SettingGroup.InterfaceAdvanced ||
+    it.group == SettingGroup.Storage
 }
 
 private data class OptionSpec(
@@ -138,13 +151,48 @@ fun V3SettingsScreen(
 ) {
   val codecCapability = remember(codecCapabilityProbe) { codecCapabilityProbe.probe() }
   val rowRequesters = remember { SettingItem.entries.associateWith { FocusRequester() } }
+  val advancedHeaderRequester = remember { FocusRequester() }
   val detailFirstRequester = remember { FocusRequester() }
   val coroutineScope = rememberCoroutineScope()
+  val context = LocalContext.current
+  val devPrefs = remember(context) {
+    context.getSharedPreferences("v3_settings_prefs", android.content.Context.MODE_PRIVATE)
+  }
   var selected by remember { mutableStateOf(SettingItem.Quality) }
+  // Phase 2 设置页三层精简：常用固定 8 项；高级默认折叠；开发者需「关于与更新」里版本号连按 5 次解锁。
+  var advancedExpanded by remember { mutableStateOf(false) }
+  var devUnlocked by remember { mutableStateOf(devPrefs.getBoolean("dev_unlocked", false)) }
+  var versionTapCount by remember { mutableIntStateOf(0) }
 
   fun focusRow(item: SettingItem): Boolean {
     val requester = if (item == SettingItem.Quality) firstItemFocusRequester else rowRequesters.getValue(item)
     return runCatching { requester.requestFocus() }.isSuccess
+  }
+
+  fun setAdvancedExpanded(expanded: Boolean) {
+    advancedExpanded = expanded
+    if (!expanded && selected.group != SettingGroup.Common && selected.group != SettingGroup.Developer) {
+      selected = SettingItem.Quality
+    }
+  }
+
+  fun onVersionTapped() {
+    if (devUnlocked) {
+      selected = SettingItem.Language
+      return
+    }
+    versionTapCount += 1
+    if (versionTapCount >= 5) {
+      devUnlocked = true
+      devPrefs.edit().putBoolean("dev_unlocked", true).apply()
+      selected = SettingItem.Language
+      android.widget.Toast.makeText(context, "开发者选项已开启", android.widget.Toast.LENGTH_SHORT).show()
+      coroutineScope.launch {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { rowRequesters.getValue(SettingItem.Language).requestFocus() }
+      }
+    }
   }
 
   Column(modifier = Modifier.fillMaxSize()) {
@@ -206,99 +254,140 @@ fun V3SettingsScreen(
             .weight(1f)
             .verticalScroll(rememberScrollState()),
         ) {
-          SettingGroup.entries.forEachIndexed { groupIndex, group ->
-            if (groupIndex > 0) {
-              Spacer(Modifier.height(7.dp))
-            }
-            Text(
-              text = group.label,
-              color = Color(0x8CFFFFFF),
-              fontSize = 7.5.sp,
-              fontWeight = FontWeight.Bold,
-              letterSpacing = 0.5.sp,
-              modifier = Modifier.padding(start = 5.dp, bottom = 3.dp),
+          // Phase 2：三层结构——常用 8 项直接可见；高级默认折叠为一条入口；开发者默认隐藏。
+          SettingsGroupHeader(SettingGroup.Common)
+          CommonSettingItems.forEach { item ->
+            SettingListRow(
+              item = item,
+              active = item == selected,
+              settings = settings,
+              cacheSizeText = cacheSizeText,
+              updateRowValue = updateRowValue,
+              focusRequester = if (item == SettingItem.Quality) firstItemFocusRequester else rowRequesters.getValue(item),
+              onMoveLeftToNav = onMoveLeftToNav,
+              onRequestDetail = {
+                coroutineScope.launch {
+                  withFrameNanos { }
+                  runCatching { detailFirstRequester.requestFocus() }
+                }
+              },
+              onSelected = { selected = item },
             )
-            SettingItem.entries.filter { it.group == group && it != SettingItem.Language }.forEach { item ->
-              val active = item == selected
-              val isFirst = item == SettingItem.Quality
-              V3FocusSurface(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(25.dp)
-                  .focusRequester(
-                    if (isFirst) firstItemFocusRequester else rowRequesters.getValue(item),
-                  )
-                  .onFocusChanged { if (it.isFocused) selected = item }
-                  .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown) {
-                      when (event.key) {
-                        // 首个设置项位于页面最上方，UP 留在原地，避免几何跳到侧栏。
-                        Key.DirectionUp -> if (isFirst) true else false
-                        Key.DirectionLeft -> onMoveLeftToNav()
-                        Key.DirectionRight -> {
-                          coroutineScope.launch {
-                            withFrameNanos { }
-                            runCatching { detailFirstRequester.requestFocus() }
-                          }
-                          true
-                        }
-                        else -> false
+          }
+          Spacer(Modifier.height(7.dp))
+          V3FocusSurface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(27.dp)
+              .focusRequester(advancedHeaderRequester)
+              .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) {
+                  when (event.key) {
+                    Key.DirectionLeft -> onMoveLeftToNav()
+                    Key.DirectionRight -> {
+                      if (!advancedExpanded) {
+                        setAdvancedExpanded(true)
+                        true
+                      } else {
+                        false
                       }
-                    } else {
-                      false
+                    }
+                    else -> false
+                  }
+                } else {
+                  false
+                }
+              },
+            shape = RoundedCornerShape(8.dp),
+            restingBg = Color(0x14FFFFFF),
+            focusedBg = Color(0x30FB7299),
+            restingBorderColor = Color(0x29FFFFFF),
+            focusedBorderColor = V3Colors.Pink,
+            restingBorderWidth = 1f,
+            focusedBorderWidth = 2f,
+            focusedScale = 1.02f,
+            onClick = {
+              if (!advancedExpanded) {
+                setAdvancedExpanded(true)
+              } else {
+                setAdvancedExpanded(false)
+              }
+            },
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = if (advancedExpanded) "▾" else "▸",
+                color = Color(0xFFFFB0CA),
+                fontSize = 10.sp,
+              )
+              Text(
+                text = "高级设置",
+                color = V3Colors.TextPrimary,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+              )
+              Text(
+                text = "${AdvancedSettingItems.size} 项 · ${if (advancedExpanded) "收起" else "展开"}",
+                color = V3Colors.TextTertiary,
+                fontSize = 7.5.sp,
+              )
+            }
+          }
+          if (advancedExpanded) {
+            listOf(
+              SettingGroup.PlaybackAdvanced,
+              SettingGroup.InterfaceAdvanced,
+              SettingGroup.Storage,
+            ).forEach { group ->
+              Spacer(Modifier.height(7.dp))
+              SettingsGroupHeader(group)
+              SettingItem.entries.filter { it.group == group }.forEach { item ->
+                SettingListRow(
+                  item = item,
+                  active = item == selected,
+                  settings = settings,
+                  cacheSizeText = cacheSizeText,
+                  updateRowValue = updateRowValue,
+                  focusRequester = rowRequesters.getValue(item),
+                  onMoveLeftToNav = onMoveLeftToNav,
+                  onRequestDetail = {
+                    coroutineScope.launch {
+                      withFrameNanos { }
+                      runCatching { detailFirstRequester.requestFocus() }
                     }
                   },
-                shape = RoundedCornerShape(8.dp),
-                restingBg = if (active) Color(0x2EFB7299) else Color.Transparent,
-                focusedBg = Color(0x38FB7299),
-                restingBorderColor = if (active) Color(0x66FB7299) else Color.Transparent,
-                focusedBorderColor = V3Colors.Pink,
-                restingBorderWidth = 1f,
-                focusedBorderWidth = 2f,
-                focusedScale = 1.02f,
-                onClick = { selected = item },
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 5.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                  val icon = if (item == SettingItem.Performance) {
-                    R.drawable.ic_player_speed
-                  } else {
-                    item.iconRes
-                  }
-                  Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    tint = if (active) Color(0xFFFFB0CA) else Color(0x99FFFFFF),
-                    modifier = Modifier.size(10.dp),
-                  )
-                  Text(
-                    text = item.title,
-                    color = if (active) Color(0xFFFFC2D6) else Color(0xFFE9E0E7),
-                    fontSize = 9.sp,
-                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                  )
-                  Text(
-                    text = settingValueText(item, settings, cacheSizeText, updateRowValue),
-                    color = if (active) Color(0xFFFFB0CA) else V3Colors.TextTertiary,
-                    fontSize = 7.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(
-                    text = "›",
-                    color = Color(0x66FFFFFF),
-                    fontSize = 11.sp,
-                  )
-                }
+                  onSelected = { selected = item },
+                )
               }
+            }
+          }
+          if (devUnlocked) {
+            Spacer(Modifier.height(7.dp))
+            SettingsGroupHeader(SettingGroup.Developer)
+            SettingItem.entries.filter { it.group == SettingGroup.Developer }.forEach { item ->
+              SettingListRow(
+                item = item,
+                active = item == selected,
+                settings = settings,
+                cacheSizeText = cacheSizeText,
+                updateRowValue = updateRowValue,
+                focusRequester = rowRequesters.getValue(item),
+                onMoveLeftToNav = onMoveLeftToNav,
+                onRequestDetail = {
+                  coroutineScope.launch {
+                    withFrameNanos { }
+                    runCatching { detailFirstRequester.requestFocus() }
+                  }
+                },
+                onSelected = { selected = item },
+              )
             }
           }
         }
@@ -607,50 +696,69 @@ fun V3SettingsScreen(
 
             SettingItem.About -> {
               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(
+                V3FocusSurface(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0x0FFFFFFF))
-                    .border(1.dp, Color(0x17FFFFFF), RoundedCornerShape(11.dp))
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .focusRequester(detailFirstRequester),
+                  shape = RoundedCornerShape(11.dp),
+                  restingBg = Color(0x0FFFFFFF),
+                  focusedBg = Color(0x24FB7299),
+                  restingBorderColor = Color(0x17FFFFFF),
+                  focusedBorderColor = V3Colors.Pink,
+                  focusedScale = 1.01f,
+                  contentAlignment = Alignment.CenterStart,
+                  onClick = { onVersionTapped() },
                 ) {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                      Text(
-                        text = "BiliTV Native",
-                        color = V3Colors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                      )
-                      Text(
-                        text = "Version ${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE} · UI v3",
-                        color = V3Colors.TextTertiary,
-                        fontSize = 8.sp,
-                      )
+                  Column(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          text = "BiliTV Native",
+                          color = V3Colors.TextPrimary,
+                          fontSize = 13.sp,
+                          fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                          text = "Version ${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE} · UI v3",
+                          color = V3Colors.TextTertiary,
+                          fontSize = 8.sp,
+                        )
+                      }
+                      Box(
+                        modifier = Modifier
+                          .clip(RoundedCornerShape(6.dp))
+                          .background(Color(0x29FB7299))
+                          .padding(horizontal = 6.dp, vertical = 2.dp),
+                      ) {
+                        Text(text = "正式版", color = Color(0xFFFFA6C3), fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                      }
                     }
-                    Box(
-                      modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x29FB7299))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                      Text(text = "正式版", color = Color(0xFFFFA6C3), fontSize = 7.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Text(
+                      text = "更新状态：${updateRowValue.ifBlank { "可检查更新" }}",
+                      color = Color(0xFFC8BCC6),
+                      fontSize = 8.5.sp,
+                    )
+                    Text(
+                      text = if (devUnlocked) {
+                        "开发者选项已开启 · 左侧列表最下方可进入「简繁转换」"
+                      } else {
+                        "版本号连按 5 次开启开发者选项（已按 $versionTapCount/5）"
+                      },
+                      color = if (devUnlocked) Color(0xFFFFA6C3) else V3Colors.TextTertiary,
+                      fontSize = 8.sp,
+                    )
                   }
-                  Text(
-                    text = "更新状态：${updateRowValue.ifBlank { "可检查更新" }}",
-                    color = Color(0xFFC8BCC6),
-                    fontSize = 8.5.sp,
-                  )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                   V3PillButton(
                     text = "检查更新",
                     onClick = onCheckUpdate,
                     primary = true,
-                    modifier = Modifier.focusRequester(detailFirstRequester),
                   )
                   Text(
                     text = "发现新版本会先下载并校验签名/SHA-256，再询问是否安装。",
@@ -702,6 +810,113 @@ fun V3SettingsScreen(
           Spacer(Modifier.height(10.dp))
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun SettingsGroupHeader(group: SettingGroup) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(start = 5.dp, end = 5.dp, bottom = 4.dp),
+  ) {
+    Text(
+      text = group.label,
+      color = Color(0xC2FFFFFF),
+      fontSize = 8.sp,
+      fontWeight = FontWeight.ExtraBold,
+      letterSpacing = 0.5.sp,
+    )
+    Text(
+      text = group.hint,
+      color = V3Colors.TextTertiary,
+      fontSize = 6.8.sp,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun SettingListRow(
+  item: SettingItem,
+  active: Boolean,
+  settings: AppSettings,
+  cacheSizeText: String,
+  updateRowValue: String,
+  focusRequester: FocusRequester,
+  onMoveLeftToNav: () -> Boolean,
+  onRequestDetail: () -> Unit,
+  onSelected: () -> Unit,
+) {
+  val isFirst = item == SettingItem.Quality
+  V3FocusSurface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(25.dp)
+      .focusRequester(focusRequester)
+      .onFocusChanged { if (it.isFocused) onSelected() }
+      .onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown) {
+          when (event.key) {
+            // 首个设置项位于页面最上方，UP 留在原地，避免几何跳到侧栏。
+            Key.DirectionUp -> if (isFirst) true else false
+            Key.DirectionLeft -> onMoveLeftToNav()
+            Key.DirectionRight -> {
+              onRequestDetail()
+              true
+            }
+            else -> false
+          }
+        } else {
+          false
+        }
+      },
+    shape = RoundedCornerShape(8.dp),
+    restingBg = if (active) Color(0x2EFB7299) else Color.Transparent,
+    focusedBg = Color(0x38FB7299),
+    restingBorderColor = if (active) Color(0x66FB7299) else Color.Transparent,
+    focusedBorderColor = V3Colors.Pink,
+    restingBorderWidth = 1f,
+    focusedBorderWidth = 2f,
+    focusedScale = 1.02f,
+    onClick = onSelected,
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(horizontal = 5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Icon(
+        painter = painterResource(item.iconRes),
+        contentDescription = null,
+        tint = if (active) Color(0xFFFFB0CA) else Color(0x99FFFFFF),
+        modifier = Modifier.size(10.dp),
+      )
+      Text(
+        text = item.title,
+        color = if (active) Color(0xFFFFC2D6) else Color(0xFFE9E0E7),
+        fontSize = 9.sp,
+        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      Text(
+        text = settingValueText(item, settings, cacheSizeText, updateRowValue),
+        color = if (active) Color(0xFFFFB0CA) else V3Colors.TextTertiary,
+        fontSize = 7.5.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = "›",
+        color = Color(0x66FFFFFF),
+        fontSize = 11.sp,
+      )
     }
   }
 }

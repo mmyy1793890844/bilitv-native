@@ -333,7 +333,6 @@ private fun FeaturedInlineFeed(
       resumePlayback = { playerHandle.playByUser() },
     )
   }
-  var confirmPressArmed by remember { mutableStateOf(false) }
   // vc152 问题C4：正常播放态返回只弹「再按一次退出」，不暂停、不亮信息页。
   var exitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   DisposableEffect(Unit) {
@@ -459,7 +458,7 @@ private fun FeaturedInlineFeed(
     focusArea = FeaturedFocusArea.Video
   }
 
-  // 长按在信息层隐藏时也能触发，菜单一出现就把信息层亮出来，避免「有菜单没遮挡层」。
+  // Phase 2：投币面板打开时同步亮出信息层（旧三连菜单注释保留含义）。
   LaunchedEffect(tripleActions.menuVisible) {
     if (tripleActions.menuVisible) showControls()
   }
@@ -467,8 +466,7 @@ private fun FeaturedInlineFeed(
   fun commitPreviewSeek() {
     val preview = previewPositionMs ?: return
     previewPositionMs = null
-    // 一次拖动结束，加速倍数归零。
-    seekAccelerator.reset()
+    // Phase 2：不再在这里清空 seekAccelerator，否则连续长按左右键每次提交都会把 10→30→60s 加速清零。
     stateText = ""
     val player = playerHandle.player ?: return
     player.seekTo(preview.coerceAtLeast(0L))
@@ -690,6 +688,8 @@ private fun FeaturedInlineFeed(
     when (control) {
       PlayerControl.PlayPause -> togglePlayPause()
       PlayerControl.Like -> tripleActions.toggleLike()
+      PlayerControl.Coin -> tripleActions.openCoinPanel()
+      PlayerControl.Favorite -> tripleActions.toggleFavorite()
       PlayerControl.Danmaku -> persistDanmakuSettings(danmakuSettings.copy(enabled = !danmakuSettings.enabled))
       // UIUX-02：第 4 项内容入口（选集 / UP主视频），与设置面板分开。
       PlayerControl.Content -> openPanel(PlayerPanel.Content)
@@ -894,11 +894,7 @@ private fun FeaturedInlineFeed(
       .focusable()
       .semantics { contentDescription = featuredPlayerAreaDescription }
       .onPreviewKeyEvent { event ->
-        val isConfirmKey = event.key == Key.DirectionCenter ||
-          event.key == Key.Enter ||
-          event.key == Key.NumPadEnter
-        // vc149：长按确认键弹三连菜单，短按确认键仍是播放/暂停——差别只在「松手时执行」。
-        // vc151：焦点在控件行的点赞键上时，松手改为「短按点赞/取消点赞」，不再动播放。
+        // Phase 2：长按三连已移除。确认键直接激活当前控件/切换播放，不再等待松手判定。
         if (event.type == KeyEventType.KeyUp) {
           // 长按菜单键 = 换一批推荐（短按仍是信息层开/关，见下方 KeyDown 只打标记）。
           if (event.key == Key.Menu && menuHoldArmed) {
@@ -914,28 +910,14 @@ private fun FeaturedInlineFeed(
             }
             return@onPreviewKeyEvent true
           }
-          if (isConfirmKey) {
-            if (tripleActions.menuVisible) {
-              confirmPressArmed = false
-              tripleActions.onPressEnd(armShortLike = false)
-              return@onPreviewKeyEvent true
-            }
-            if (confirmPressArmed) {
-              confirmPressArmed = false
-              val likeControlPress =
-                focusArea == FeaturedFocusArea.Control && focusedControl == PlayerControl.Like
-              tripleActions.onPressEnd(armShortLike = likeControlPress)
-              if (!likeControlPress) {
-                togglePlayPause()
-                showControls()
-              }
-              return@onPreviewKeyEvent true
-            }
-          }
           return@onPreviewKeyEvent false
         }
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
+        }
+        if (event.key == Key.Menu && tripleActions.canUndoNotice) {
+          tripleActions.undoNotice()
+          return@onPreviewKeyEvent true
         }
         // UIUX-01：设置面板打开时接管按键，规则与普通播放页逐条一致（左=回上级，右=进下一级/调整）。
         if (activePanel != PlayerPanel.None) {
@@ -999,32 +981,28 @@ private fun FeaturedInlineFeed(
             else -> true
           }
         }
-        // vc149：三连菜单打开时接管全部方向键；上下/返回/确认以外的键一律吞掉，避免穿透到 seek/切条。
+        // 投币选择面板打开时接管方向键：左右切 1/2 枚，确认提交，返回/上下收起。
         if (tripleActions.menuVisible) {
           return@onPreviewKeyEvent when (event.key) {
             Key.Back -> false
             Key.DirectionLeft -> {
-              tripleActions.onMenuMove(-1)
+              tripleActions.onCoinPanelMove(-1)
               true
             }
             Key.DirectionRight -> {
-              tripleActions.onMenuMove(1)
+              tripleActions.onCoinPanelMove(1)
               true
             }
             Key.DirectionUp,
             Key.DirectionDown -> {
-              tripleActions.closeMenu()
+              tripleActions.closeCoinPanel()
               showControls()
               true
             }
             Key.DirectionCenter,
             Key.Enter,
             Key.NumPadEnter -> {
-              if (tripleActions.menuIndex == TripleMenuLikeIndex) {
-                tripleActions.onPressStart(armShortLike = true)
-              } else {
-                tripleActions.activateMenuItem()
-              }
+              tripleActions.confirmCoinPanel()
               true
             }
             else -> true
@@ -1093,12 +1071,13 @@ private fun FeaturedInlineFeed(
             false
           }
           Key.DirectionLeft -> {
-            // 控件行内左右移动焦点；其余情况仍是 ±10s seek（F5 的左右对称 seek 口径不变）。
+            // 控件行内左右移动焦点；其余情况短按 ±10s 直接 seek 提交（长按按 10→30→60s 加速）。
             if (focusArea == FeaturedFocusArea.Control) {
               moveFocusedControl(-1)
               showControls()
             } else {
               updatePreviewSeek(-FeaturedSeekStepMs)
+              commitPreviewSeek()
             }
             true
           }
@@ -1108,6 +1087,7 @@ private fun FeaturedInlineFeed(
               showControls()
             } else {
               updatePreviewSeek(FeaturedSeekStepMs)
+              commitPreviewSeek()
             }
             true
           }
@@ -1118,10 +1098,6 @@ private fun FeaturedInlineFeed(
               focusArea == FeaturedFocusArea.Control -> {
                 if (refreshControlFocused) {
                   requestRefreshBatch()
-                } else if (focusedControl == PlayerControl.Like) {
-                  // 点赞键同样支持长按开三连：按下先挂判定，松手执行短按点赞。
-                  confirmPressArmed = true
-                  tripleActions.onPressStart(armShortLike = true)
                 } else {
                   activateControl(focusedControl)
                 }
@@ -1132,7 +1108,6 @@ private fun FeaturedInlineFeed(
                 true
               }
               // F4-B：确认键 = 播放/暂停，并把信息层亮出来。
-              // 例外：手动确认模式下本条已播完（endedPendingConfirm），确认键优先吃「播下一条」的既有语义。
               playerHandle.endedPendingConfirm.value &&
                 completionBehavior == FeaturedCompletionBehavior.Manual -> {
                 playerHandle.endedPendingConfirm.value = false
@@ -1140,9 +1115,8 @@ private fun FeaturedInlineFeed(
                 true
               }
               else -> {
-                // vc149：按下先挂长按判定，松手才执行播放/暂停——按满 380ms 则改为弹出三连菜单。
-                confirmPressArmed = true
-                tripleActions.onPressStart(armShortLike = false)
+                togglePlayPause()
+                showControls()
                 true
               }
             }
@@ -1360,9 +1334,10 @@ private fun FeaturedInlineFeed(
                 PlayerControlRow(
                   playing = playerHandle.isPlayingState.value,
                   liked = tripleActions.liked,
+                  coinCount = tripleActions.coinCount,
+                  favorited = tripleActions.favorited,
                   danmakuEnabled = danmakuSettings.enabled,
                   focusedControl = if (focusArea == FeaturedFocusArea.Control && !refreshControlFocused) focusedControl else null,
-                  chargeProgress = tripleActions.chargeProgress,
                   onActivate = { control -> activateControl(control) },
                   // 精选特有：控件行第 6 位是可见的「换一批」键。
                   showRefresh = true,

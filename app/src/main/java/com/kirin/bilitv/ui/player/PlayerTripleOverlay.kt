@@ -3,6 +3,7 @@ package com.kirin.bilitv.ui.player
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -28,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kirin.bilitv.R
 import com.kirin.bilitv.ui.theme.BiliColors
 import com.kirin.bilitv.ui.theme.BiliRadius
@@ -36,30 +38,65 @@ import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
 
 /**
- * vc149 三连浮层：结果提示 + 三连菜单。
+ * Phase 2 互动浮层：
+ * 1. 顶部 Toast：动作结果提示；点赞/收藏成功的 3 秒提示上直接带可见「撤销」；
+ * 2. 投币选择面板：只负责「投 1 枚 / 投 2 枚」，左右选、确认键提交、返回取消。
  *
- * 菜单不参与 Compose 焦点系统——它是控制栏里「点赞键」的延伸，
- * 焦点位置由 [PlayerTripleActions.menuIndex] 驱动，方向键与确认键在 PlayerScreen 里统一分发。
+ * 面板不参与 Compose 焦点系统，焦点由 [PlayerTripleActions] 状态驱动，
+ * 方向键 / 确认键在 PlayerScreen / FeaturedScreen 的按键入口统一分发。
  */
 @Composable
 internal fun BoxScope.PlayerTripleOverlay(actions: PlayerTripleActions) {
   actions.notice?.let { notice ->
-    Text(
-      text = stringResource(notice.textRes, *notice.args.toTypedArray()),
-      color = BiliColors.TextPrimary,
-      fontSize = BiliTypography.PlayerMeta,
-      maxLines = 2,
-      overflow = TextOverflow.Ellipsis,
+    Row(
       modifier = Modifier
-        .align(Alignment.BottomCenter)
-        .padding(bottom = BiliSizing.PlayerBottomGradientHeight)
-        .clip(RoundedCornerShape(BiliRadius.Panel))
-        .background(BiliColors.PlayerPanel)
-        .padding(horizontal = BiliSpacing.Lg, vertical = BiliSpacing.Sm),
-    )
+        .align(Alignment.TopCenter)
+        .padding(top = 28.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(Color(0xE61B121F))
+        .border(
+          width = 1.dp,
+          color = if (notice.undoKind != null) BiliColors.BiliPink.copy(alpha = 0.7f) else Color(0x33FFFFFF),
+          shape = RoundedCornerShape(14.dp),
+        )
+        .padding(horizontal = 18.dp, vertical = 11.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Text(
+        text = stringResource(notice.textRes, *notice.args.toTypedArray()),
+        color = BiliColors.TextPrimary,
+        fontSize = BiliTypography.PlayerMeta,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (notice.undoKind != null && actions.canUndoNotice) {
+        Box(
+          modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(BiliColors.BiliPink)
+            .clickable { actions.undoNotice() }
+            .padding(horizontal = 11.dp, vertical = 5.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = stringResource(R.string.player_triple_undo),
+            color = Color(0xFF210710),
+            fontSize = BiliTypography.PlayerSettingValue,
+            fontWeight = FontWeight.Black,
+          )
+        }
+        Text(
+          text = stringResource(R.string.player_triple_undo_hint),
+          color = BiliColors.TextTertiary,
+          fontSize = 9.sp,
+          maxLines = 1,
+        )
+      }
+    }
   }
-  if (actions.menuVisible) {
-    PlayerTripleMenu(
+  if (actions.coinPanelVisible) {
+    PlayerCoinPanel(
       actions = actions,
       modifier = Modifier.align(Alignment.Center),
     )
@@ -67,16 +104,17 @@ internal fun BoxScope.PlayerTripleOverlay(actions: PlayerTripleActions) {
 }
 
 @Composable
-private fun PlayerTripleMenu(
+private fun PlayerCoinPanel(
   actions: PlayerTripleActions,
   modifier: Modifier = Modifier,
 ) {
   val shape = RoundedCornerShape(BiliRadius.Panel)
+  val options = (1..actions.maxCoinChoices).toList()
   Column(
     modifier = modifier
-      .width(BiliSizing.PlayerTriplePanelWidth)
+      .width(if (options.size == 1) 300.dp else BiliSizing.PlayerTriplePanelWidth)
       .clip(shape)
-      .background(BiliColors.PlayerPanel)
+      .background(Color(0xF21B121F))
       .border(1.dp, BiliColors.PlayerPanelDivider, shape)
       .padding(BiliSpacing.Lg),
   ) {
@@ -85,14 +123,14 @@ private fun PlayerTripleMenu(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = stringResource(R.string.player_triple_title),
+        text = stringResource(R.string.player_triple_coin_title),
         color = BiliColors.TextPrimary,
         fontSize = BiliTypography.PlayerPanelTitle,
         fontWeight = FontWeight.Bold,
       )
       Spacer(modifier = Modifier.width(BiliSpacing.Md))
       Text(
-        text = stringResource(R.string.player_triple_hint),
+        text = stringResource(R.string.player_triple_coin_hint),
         color = BiliColors.TextTertiary,
         fontSize = BiliTypography.PlayerSettingValue,
         maxLines = 1,
@@ -104,51 +142,41 @@ private fun PlayerTripleMenu(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
     ) {
-      TripleMenuItem(
-        iconRes = R.drawable.ic_player_like,
-        labelRes = R.string.player_control_like,
-        stateText = if (actions.liked) stringResource(R.string.player_triple_liked) else null,
-        focused = actions.menuIndex == TripleMenuLikeIndex,
-        active = actions.liked,
-        ringProgress = actions.chargeProgress,
-      )
-      TripleMenuItem(
-        iconRes = R.drawable.ic_player_coin,
-        labelRes = R.string.player_triple_coin,
-        stateText = if (actions.coinCount > 0) {
-          stringResource(R.string.player_triple_coin_ok, actions.coinCount)
-        } else {
-          null
-        },
-        focused = actions.menuIndex == TripleMenuCoinIndex,
-        active = actions.coinCount > 0,
-        ringProgress = TripleChargeIdle,
-      )
-      TripleMenuItem(
-        iconRes = R.drawable.ic_player_favorite,
-        labelRes = R.string.player_triple_favorite,
-        stateText = if (actions.favorited) stringResource(R.string.player_triple_fav_ok) else null,
-        focused = actions.menuIndex == TripleMenuFavoriteIndex,
-        active = actions.favorited,
-        ringProgress = TripleChargeIdle,
-      )
+      options.forEach { count ->
+        val index = count - 1
+        val focused = index == actions.coinPanelIndex
+        val label = stringResource(
+          if (count == 1) R.string.player_triple_coin_one else R.string.player_triple_coin_two,
+        )
+        TripleMenuChoice(
+          iconRes = R.drawable.ic_player_coin,
+          label = label,
+          stateText = if (count == actions.coinCount) {
+            stringResource(R.string.player_triple_coin_status, count)
+          } else {
+            null
+          },
+          focused = focused,
+          active = actions.coinCount >= count,
+          modifier = Modifier.weight(1f),
+        )
+      }
     }
   }
 }
 
 @Composable
-private fun TripleMenuItem(
+private fun TripleMenuChoice(
   iconRes: Int,
-  labelRes: Int,
+  label: String,
   stateText: String?,
   focused: Boolean,
   active: Boolean,
-  ringProgress: Float,
+  modifier: Modifier = Modifier,
 ) {
   val shape = RoundedCornerShape(BiliRadius.Card)
   Column(
-    modifier = Modifier
-      .width(BiliSizing.PlayerTripleItemWidth)
+    modifier = modifier
       .height(BiliSizing.PlayerTripleItemHeight)
       .clip(shape)
       .background(if (focused) BiliColors.PlayerPanelFocused else BiliColors.PlayerControlIdle)
@@ -160,26 +188,18 @@ private fun TripleMenuItem(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
-    Box(contentAlignment = Alignment.Center) {
-      Icon(
-        painter = painterResource(iconRes),
-        contentDescription = stringResource(labelRes),
-        tint = if (active) BiliColors.BiliPink else BiliColors.TextPrimary,
-        modifier = Modifier.size(BiliSizing.PlayerTripleIconSize),
-      )
-      if (ringProgress >= 0f) {
-        TripleChargeRing(
-          progress = ringProgress,
-          modifier = Modifier.size(BiliSizing.PlayerTripleChargeRingSize),
-        )
-      }
-    }
+    Icon(
+      painter = painterResource(iconRes),
+      contentDescription = label,
+      tint = if (focused || active) BiliColors.BiliPink else BiliColors.TextPrimary,
+      modifier = Modifier.size(BiliSizing.PlayerTripleIconSize),
+    )
     Spacer(modifier = Modifier.height(BiliSpacing.Xs))
     Text(
-      text = stringResource(labelRes),
+      text = label,
       color = BiliColors.TextPrimary,
       fontSize = BiliTypography.PlayerSettingTitle,
-      fontWeight = FontWeight.Medium,
+      fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
       maxLines = 1,
     )
     Text(
@@ -192,11 +212,11 @@ private fun TripleMenuItem(
   }
 }
 
-/** 精选页用的点赞状态键：只显示状态与充能，不参与焦点、不抢方向键。 */
+/** 精选页用的点赞状态键（保留兼容）：只显示状态，不参与焦点、不抢方向键。 */
 @Composable
 internal fun PlayerTripleLikeBadge(
   liked: Boolean,
-  chargeProgress: Float,
+  @Suppress("UNUSED_PARAMETER") chargeProgress: Float = TripleChargeIdle,
   modifier: Modifier = Modifier,
 ) {
   val shape = RoundedCornerShape(BiliRadius.Card)
@@ -214,16 +234,10 @@ internal fun PlayerTripleLikeBadge(
       tint = if (liked) BiliColors.BiliPink else BiliColors.TextPrimary,
       modifier = Modifier.size(BiliSizing.PlayerControlIconSize),
     )
-    if (chargeProgress >= 0f) {
-      TripleChargeRing(
-        progress = chargeProgress,
-        modifier = Modifier.size(BiliSizing.PlayerControlIconButtonSize),
-      )
-    }
   }
 }
 
-/** 充能圈：一圈底环 + 一圈按进度填充的粉色弧，只有按住时才绘制。 */
+/** 充能圈保留给旧引用以免破坏资源与编译；新交互已不再使用长按充能。 */
 @Composable
 internal fun TripleChargeRing(
   progress: Float,
@@ -252,3 +266,6 @@ internal fun TripleChargeRing(
     }
   }
 }
+
+/** 旧常量兼容：新交互不再有长按充能态，这里固定返回 -1f。 */
+internal const val TripleChargeIdle = -1f

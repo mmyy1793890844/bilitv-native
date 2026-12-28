@@ -1,8 +1,8 @@
 package com.kirin.bilitv.ui.player
 
+import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,36 +21,39 @@ internal const val TripleMenuLikeIndex = 0
 internal const val TripleMenuCoinIndex = 1
 internal const val TripleMenuFavoriteIndex = 2
 internal const val TripleMenuCount = 3
-internal const val TripleChargeIdle = -1f
+
+internal enum class TripleUndoKind { Like, Favorite }
 
 /** 结果提示：只存资源 id + 参数，文案全部落在 strings.xml。 */
 internal data class TripleNotice(
   @param:StringRes val textRes: Int,
   val args: List<Any> = emptyList(),
+  val undoKind: TripleUndoKind? = null,
+  val undoBvid: String = "",
+  val undoToState: Boolean = false,
 )
 
 /**
- * 播放页三连的交互状态机（TV 遥控器 + 触摸共用）。
+ * 播放页点赞 / 投币 / 收藏的交互状态机（Phase 2 重做）。
  *
- * 手势约定（对齐主人原话）：
- * - 短按点赞键：直接点赞 / 取消点赞，不动播放；
- * - 长按点赞键：先弹出三连菜单并暂停播放，继续按住则在点赞项上转圈充能，
- *   转满触发「点赞 + 投币 1 + 收藏」；未转满松手 = 充能退回、菜单保留，不留半成功状态；
- * - 菜单内：左=点赞、中=投币、右=收藏；**三项都可再按一次取消**（vc151：
- *   原来收藏光标一到位就自动收、且已赞/已藏时只弹提示不回滚，主人要的是能取消）；
- *   投币仍是最多 2 枚，每按一次加 1 枚。
+ * 设计约束（已确认方案 A）：
+ * - 彻底移除「长按点赞 = 一键三连」的隐藏手势；三个动作都是可见控件、单击直接执行；
+ * - 点赞 / 收藏再按一次可取消，并在 3 秒提示条上提供可见「撤销」；
+ * - 投币单击先弹「投 1 枚 / 投 2 枚」小面板，记住上次选择，确认后提交；投币不可撤回；
+ * - 未登录 / 登录失效统一给出明确提示，不静默失败；
+ * - 一键三连保留为独立接口（tripleNow），只在详情/信息层显式入口 + 二次确认后调用。
  */
 internal class PlayerTripleActions(
-  private val context: android.content.Context,
+  private val context: Context,
   private val scope: CoroutineScope,
   private val repository: VideoInteractionRepository,
   private val isPlaying: () -> Boolean,
   private val pausePlayback: () -> Unit,
   private val resumePlayback: () -> Unit,
 ) {
-  var menuVisible by mutableStateOf(false)
+  var coinPanelVisible by mutableStateOf(false)
     private set
-  var menuIndex by mutableIntStateOf(TripleMenuLikeIndex)
+  var coinPanelIndex by mutableIntStateOf(0)
     private set
   var liked by mutableStateOf(false)
     private set
@@ -60,79 +63,24 @@ internal class PlayerTripleActions(
     private set
   var busy by mutableStateOf(false)
     private set
-  var chargeProgress by mutableFloatStateOf(TripleChargeIdle)
-    private set
   var notice by mutableStateOf<TripleNotice?>(null)
     private set
 
+  /** 兼容旧调用方：原三连菜单现在只保留投币选择面板。 */
+  val menuVisible: Boolean get() = coinPanelVisible
+  val menuIndex: Int get() = coinPanelIndex
+  val maxCoinChoices: Int get() = (2 - coinCount).coerceIn(1, 2)
+  fun closeMenu() = closeCoinPanel()
+
   private var bvid: String = ""
   private var loadedBvid: String = ""
-  private var chargeJob: Job? = null
   private var noticeJob: Job? = null
-  private var holdJob: Job? = null
-  private var longPressed = false
-  private var tripleChargedNow = false
-  private var menuPressStarted = false
-  private var shortLikeArmed = false
+  private var pauseWhenPanelOpened = false
+  private var lastCoinChoice: Int = 1
 
-  val charging: Boolean get() = chargeProgress >= 0f
-
-  /**
-   * 遥控器「确认键按下」。
-   * - 挂了 [armShortLike] 时（光标就在点赞键上）：380ms 内松手算短按，直接点赞。
-   * - 精选页没有点赞键可停靠，[armShortLike]=false：只有长按有意义，短按仍归播放/暂停。
-   * - 菜单已开且光标在点赞项：立刻开始充能（三连的第二段长按）。
-   */
-  fun onPressStart(armShortLike: Boolean) {
-    if (menuVisible) {
-      if (menuIndex == TripleMenuLikeIndex) {
-        longPressed = true
-        // vc151：菜单里的点赞项也要能「按一下就切换」，所以先记一次短按判定；
-        // 按住满充能时间才转成三连（转满后松手不再补一次取消）。
-        menuPressStarted = true
-        tripleChargedNow = false
-        startCharge()
-      }
-      return
-    }
-    menuPressStarted = false
-    // 遥控器长按会持续重复发 KeyDown；已经在计时就不再重启，否则 380ms 永远凑不满。
-    if (holdJob?.isActive == true) return
-    shortLikeArmed = armShortLike
-    longPressed = false
-    holdJob?.cancel()
-    holdJob = scope.launch {
-      delay(BiliMotion.PlayerTripleHoldMs)
-      longPressed = true
-      openMenu()
-      startCharge()
-    }
-  }
-
-  /** 遥控器「确认键松开」：长按进菜单后松手只回退充能，不误触点赞。 */
-  fun onPressEnd(armShortLike: Boolean) {
-    holdJob?.cancel()
-    holdJob = null
-    if (menuVisible) {
-      val charged = tripleChargedNow
-      val pressedInsideMenu = menuPressStarted
-      tripleChargedNow = false
-      menuPressStarted = false
-      if (chargeProgress >= 0f) cancelCharge()
-      longPressed = false
-      // vc151：菜单内点赞项短按 = 点赞/取消点赞（主人要的「再按一次取消」）。
-      // 只有「按下时菜单已经开着」才算菜单内短按；靠长按把菜单顶出来的那一次松手不算，
-      // 否则长按开菜单会顺手把点赞也点掉。已转满充能的那次松手同样不补切换。
-      if (pressedInsideMenu && !charged && menuIndex == TripleMenuLikeIndex) {
-        toggleLike()
-      }
-      return
-    }
-    val wasLong = longPressed
-    longPressed = false
-    if (shortLikeArmed && armShortLike && !wasLong) {
-      toggleLike()
-    }
+  init {
+    val prefs = context.getSharedPreferences(InteractionPrefsName, Context.MODE_PRIVATE)
+    lastCoinChoice = prefs.getInt(KeyLastCoinChoice, 1).coerceIn(1, 2)
   }
 
   fun sync(currentBvid: String) {
@@ -149,13 +97,13 @@ internal class PlayerTripleActions(
   }
 
   private fun reset() {
-    chargeJob?.cancel()
-    chargeProgress = TripleChargeIdle
+    closeCoinPanel()
     liked = false
     coinCount = 0
     favorited = false
     busy = false
     notice = null
+    noticeJob?.cancel()
   }
 
   private fun applySnapshot(snapshot: VideoInteractionSnapshot) {
@@ -168,8 +116,11 @@ internal class PlayerTripleActions(
     this.notice = notice
     noticeJob?.cancel()
     noticeJob = scope.launch {
-      delay(BiliMotion.PlayerTripleNoticeMs)
-      this@PlayerTripleActions.notice = null
+      val ms = if (notice.undoKind != null) TripleUndoNoticeMs else BiliMotion.PlayerTripleNoticeMs
+      delay(ms)
+      if (this@PlayerTripleActions.notice === notice) {
+        this@PlayerTripleActions.notice = null
+      }
     }
   }
 
@@ -177,38 +128,15 @@ internal class PlayerTripleActions(
     showNotice(TripleNotice(textRes, args.toList()))
   }
 
-  /** 长按起点：弹菜单 + 暂停。 */
-  fun openMenu() {
-    if (menuVisible) return
-    chargeJob?.cancel()
-    chargeProgress = TripleChargeIdle
-    menuIndex = TripleMenuLikeIndex
-    menuVisible = true
-    menuPressStarted = false
-    tripleChargedNow = false
-    resumeAfterMenu = isPlaying()
-    if (resumeAfterMenu) pausePlayback()
+  fun dismissNotice() {
+    noticeJob?.cancel()
+    notice = null
   }
 
-  private var resumeAfterMenu = false
+  // ---------- 点赞 ----------
 
-  fun closeMenu() {
-    if (!menuVisible) return
-    menuVisible = false
-    cancelCharge()
-    if (resumeAfterMenu) resumePlayback()
-    resumeAfterMenu = false
-  }
-
-  fun onMenuMove(delta: Int) {
-    if (!menuVisible) return
-    menuIndex = (menuIndex + delta).coerceIn(0, TripleMenuCount - 1)
-  }
-
-  /** 短按点赞键（菜单未打开时）：直接点赞 / 取消点赞。 */
   fun toggleLike() {
     if (busy) return
-    cancelCharge()
     val target = bvid
     if (target.isBlank()) return
     if (loadedBvid != target) {
@@ -222,49 +150,22 @@ internal class PlayerTripleActions(
       busy = false
       result.onSuccess {
         liked = wantLiked
-        showNotice(if (wantLiked) R.string.player_triple_liked else R.string.player_triple_unliked)
+        showNotice(
+          TripleNotice(
+            textRes = if (wantLiked) R.string.player_triple_liked else R.string.player_triple_unliked,
+            undoKind = if (wantLiked) TripleUndoKind.Like else null,
+            undoBvid = target,
+            undoToState = false,
+          ),
+        )
       }.onFailure { error ->
         showNotice(error.noticeFor())
       }
     }
   }
 
-  /** 菜单内确认：点赞/收藏都是「按一次切换」，投币每次 +1 枚（最多 2 枚）。 */
-  fun activateMenuItem() {
-    if (!menuVisible) return
-    when (menuIndex) {
-      TripleMenuLikeIndex -> toggleLike()
-      TripleMenuCoinIndex -> dropCoin()
-      TripleMenuFavoriteIndex -> toggleFavorite()
-    }
-  }
+  // ---------- 收藏 ----------
 
-  fun dropCoin() {
-    if (busy) return
-    if (coinCount >= 2) {
-      showNotice(R.string.player_triple_coin_max)
-      return
-    }
-    val target = bvid
-    if (target.isBlank()) return
-    busy = true
-    scope.launch {
-      val result = runCatching { repository.addCoin(target, 1) }
-      busy = false
-      result.onSuccess {
-        coinCount = min(coinCount + 1, 2)
-        showNotice(R.string.player_triple_coin_ok, coinCount)
-      }.onFailure { error ->
-        // 服务端说「已到上限」时把本地计数补齐，避免下一次又白打一次接口。
-        if ((error as? VideoInteractionException)?.code == CoinLimitCode) {
-          coinCount = 2
-        }
-        showNotice(error.noticeFor())
-      }
-    }
-  }
-
-  /** 收藏 / 取消收藏：菜单里再按一次就取消，不再只弹「已收藏」。 */
   fun toggleFavorite() {
     if (busy) return
     val target = bvid
@@ -276,72 +177,134 @@ internal class PlayerTripleActions(
       busy = false
       result.onSuccess {
         favorited = wantFavorited
-        showNotice(if (wantFavorited) R.string.player_triple_fav_ok else R.string.player_triple_unfavorited)
+        showNotice(
+          TripleNotice(
+            textRes = if (wantFavorited) R.string.player_triple_fav_ok else R.string.player_triple_unfavorited,
+            undoKind = if (wantFavorited) TripleUndoKind.Favorite else null,
+            undoBvid = target,
+            undoToState = false,
+          ),
+        )
       }.onFailure { error ->
         showNotice(error.noticeFor())
       }
     }
   }
 
-  fun favoriteNow() {
+  // ---------- 投币 ----------
+
+  fun openCoinPanel() {
+    if (coinCount >= 2) {
+      showNotice(R.string.player_triple_coin_max)
+      return
+    }
+    coinPanelIndex = when {
+      coinCount == 1 -> 0
+      lastCoinChoice == 2 -> 1
+      else -> 0
+    }
+    pauseWhenPanelOpened = isPlaying()
+    if (pauseWhenPanelOpened) pausePlayback()
+    coinPanelVisible = true
+  }
+
+  fun closeCoinPanel() {
+    if (!coinPanelVisible) return
+    coinPanelVisible = false
+    if (pauseWhenPanelOpened) resumePlayback()
+    pauseWhenPanelOpened = false
+  }
+
+  fun onCoinPanelMove(delta: Int) {
+    if (!coinPanelVisible) return
+    val maxIndex = (maxCoinChoices - 1).coerceAtLeast(0)
+    coinPanelIndex = (coinPanelIndex + delta).coerceIn(0, maxIndex)
+  }
+
+  /** 兼容原三连菜单的方向移动调用。 */
+  fun onMenuMove(delta: Int) = onCoinPanelMove(delta)
+
+  fun confirmCoinPanel() {
+    if (!coinPanelVisible) return
+    val choice = (coinPanelIndex + 1).coerceIn(1, maxCoinChoices)
+    closeCoinPanel()
+    dropCoin(choice)
+  }
+
+  /** 兼容原菜单确认调用。 */
+  fun activateMenuItem() = confirmCoinPanel()
+
+  fun dropCoin(count: Int = 1) {
     if (busy) return
+    if (coinCount >= 2) {
+      showNotice(R.string.player_triple_coin_max)
+      return
+    }
     val target = bvid
     if (target.isBlank()) return
+    val actual = count.coerceIn(1, 2 - coinCount)
     busy = true
     scope.launch {
-      val result = runCatching { repository.setFavorite(target, true) }
+      val result = runCatching { repository.addCoin(target, actual) }
       busy = false
       result.onSuccess {
-        favorited = true
-        showNotice(R.string.player_triple_fav_ok)
+        coinCount = min(coinCount + actual, 2)
+        lastCoinChoice = actual
+        context.getSharedPreferences(InteractionPrefsName, Context.MODE_PRIVATE)
+          .edit()
+          .putInt(KeyLastCoinChoice, actual)
+          .apply()
+        showNotice(R.string.player_triple_coin_ok, coinCount)
+      }.onFailure { error ->
+        if ((error as? VideoInteractionException)?.code == CoinLimitCode) {
+          coinCount = 2
+        }
+        showNotice(error.noticeFor())
+      }
+    }
+  }
+
+  // ---------- 撤销 ----------
+
+  val canUndoNotice: Boolean get() = notice?.undoKind != null && !busy
+
+  fun undoNotice() {
+    val current = notice ?: return
+    val kind = current.undoKind ?: return
+    if (busy || current.undoBvid.isBlank()) return
+    val target = current.undoBvid
+    dismissNotice()
+    busy = true
+    scope.launch {
+      val result = runCatching {
+        when (kind) {
+          TripleUndoKind.Like -> repository.setLike(target, current.undoToState)
+          TripleUndoKind.Favorite -> repository.setFavorite(target, current.undoToState)
+        }
+      }
+      busy = false
+      result.onSuccess {
+        when (kind) {
+          TripleUndoKind.Like -> liked = current.undoToState
+          TripleUndoKind.Favorite -> favorited = current.undoToState
+        }
+        showNotice(R.string.player_triple_undo_done)
       }.onFailure { error ->
         showNotice(error.noticeFor())
       }
     }
   }
 
-  /** 开始充能：只有菜单打开且光标在点赞项时才转圈。 */
-  fun startCharge() {
-    if (!menuVisible || menuIndex != TripleMenuLikeIndex) return
-    if (chargeJob?.isActive == true) return
-    chargeProgress = 0f
-    chargeJob = scope.launch {
-      val startMs = System.currentTimeMillis()
-      while (chargeProgress >= 0f) {
-        val elapsed = System.currentTimeMillis() - startMs
-        chargeProgress = (elapsed.toFloat() / BiliMotion.PlayerTripleChargeMs).coerceIn(0f, 1f)
-        if (chargeProgress >= 1f) break
-        delay(TripleChargeFrameMs)
-      }
-      if (chargeProgress >= 1f) {
-        chargeProgress = TripleChargeIdle
-        tripleChargedNow = true
-        tripleNow()
-      }
-    }
-  }
+  // ---------- 显式一键三连（仅信息层二次确认后调用） ----------
 
-  /** 松手未转满：圈回退、菜单保留，不产生任何半成功动作。 */
-  fun cancelCharge() {
-    chargeJob?.cancel()
-    chargeJob = null
-    chargeProgress = TripleChargeIdle
-  }
-
-  /**
-   * 一键三连：点赞 → 投币 1 枚 → 收藏，逐步执行、逐步回报真实结果。
-   * 任何一步失败都明确告知「哪一步没成」，不做无声回滚。
-   */
   fun tripleNow() {
     val target = bvid
     if (target.isBlank()) return
-    cancelCharge()
     busy = true
     scope.launch {
       val result = runCatching { repository.tripleLike(target) }
       busy = false
       result.onSuccess { triple ->
-        // vc154：一次请求拿到三项真实结果，本地状态直接跟服务端对齐。
         if (triple.liked) liked = true
         if (triple.coinCount > 0) {
           coinCount = triple.coinCount.coerceIn(0, 2)
@@ -360,10 +323,7 @@ internal class PlayerTripleActions(
           if (!triple.favorited && !favorited) add(context.getString(R.string.player_triple_favorite))
         }
         when {
-          failed.isEmpty() -> {
-            showNotice(R.string.player_triple_ok)
-            closeMenu()
-          }
+          failed.isEmpty() -> showNotice(R.string.player_triple_ok)
           done.isEmpty() -> showNotice(R.string.player_triple_failed, failed.joinToString("、"))
           else -> showNotice(
             R.string.player_triple_partial,
@@ -378,13 +338,16 @@ internal class PlayerTripleActions(
   }
 
   fun dispose() {
-    chargeJob?.cancel()
     noticeJob?.cancel()
+    if (coinPanelVisible && pauseWhenPanelOpened) resumePlayback()
+    coinPanelVisible = false
   }
 
   private companion object {
-    const val TripleChargeFrameMs = 32L
     const val CoinLimitCode = 34005
+    const val TripleUndoNoticeMs = 3_000L
+    const val InteractionPrefsName = "bilitv_interaction_prefs"
+    const val KeyLastCoinChoice = "last_coin_choice"
   }
 }
 

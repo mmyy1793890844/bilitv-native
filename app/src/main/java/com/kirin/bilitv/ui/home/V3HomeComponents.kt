@@ -46,11 +46,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.kirin.bilitv.core.image.buildVideoThumbnailRequest
+import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
 import com.kirin.bilitv.ui.theme.V3Colors
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** V3 统一封面图：带 B 站 Referer 的 Coil 请求，按目标形状请求接近尺寸。 */
 @Composable
@@ -62,12 +64,30 @@ internal fun V3Cover(
   contentScale: ContentScale = ContentScale.Crop,
 ) {
   val context = LocalContext.current
-  val request = remember(context, url, widthPx, heightPx) {
+  val policy = LocalBiliPerformancePolicy.current
+  // Phase 2 性能改造：V3 首页原先把 1100×480 / 560×320 的大图全部一次性请求，
+  // 在 2GB 电视上 Graphics 峰值到 144MB。这里统一按效果档位收紧：
+  // - 流畅优先：普通卡片 320×180（档位配额），Hero 保留 640 宽避免大图糊成马赛克；
+  // - 受限/均衡：沿用调用方尺寸，但使用档位给出的 RGB565 配置。
+  val effectiveWidth: Int
+  val effectiveHeight: Int
+  if (policy.lowSpecMode) {
+    val capWidth = if (widthPx > 800) 640 else policy.videoThumbnailWidthPx
+    effectiveWidth = widthPx.coerceAtMost(capWidth)
+    val ratio = heightPx.toFloat() / widthPx.coerceAtLeast(1).toFloat()
+    effectiveHeight = (effectiveWidth * ratio).roundToInt().coerceAtLeast(90)
+  } else {
+    effectiveWidth = widthPx
+    effectiveHeight = heightPx
+  }
+  val allowRgb565 = policy.videoThumbnailRgb565Enabled
+  val request = remember(context, url, effectiveWidth, effectiveHeight, allowRgb565) {
     buildVideoThumbnailRequest(
       context = context,
       url = url,
-      widthPx = widthPx,
-      heightPx = heightPx,
+      widthPx = effectiveWidth,
+      heightPx = effectiveHeight,
+      allowRgb565 = allowRgb565,
     )
   }
   if (url.isBlank()) {
@@ -107,14 +127,25 @@ internal fun V3FocusSurface(
   content: @Composable BoxScope.() -> Unit,
 ) {
   var focused by remember { mutableStateOf(false) }
-  val scale by animateFloatAsState(if (focused) focusedScale else 1f, label = "v3focus")
+  val performancePolicy = LocalBiliPerformancePolicy.current
+  // 流畅档关闭缩放动画与大图层动画，只保留边框/底色切换；均衡/精致档维持原动效。
+  val animateScale = performancePolicy.motionEnabled && performancePolicy.focusShadowEnabled
+  val scale by animateFloatAsState(
+    targetValue = if (animateScale && focused) focusedScale else 1f,
+    label = "v3focus",
+  )
   val interactionSource = remember { MutableInteractionSource() }
+  val motionModifier = if (animateScale) {
+    Modifier.graphicsLayer {
+      scaleX = scale
+      scaleY = scale
+    }
+  } else {
+    Modifier
+  }
   Box(
     modifier = modifier
-      .graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-      }
+      .then(motionModifier)
       .clip(shape)
       .background(if (focused) focusedBg else restingBg)
       .border(
@@ -129,6 +160,7 @@ internal fun V3FocusSurface(
       .onPreviewKeyEvent { event ->
         if (
           event.type == KeyEventType.KeyDown &&
+          event.nativeKeyEvent.repeatCount == 0 &&
           (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
         ) {
           onClick()
