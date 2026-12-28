@@ -3,8 +3,20 @@ setlocal EnableExtensions
 
 cd /d "%~dp0"
 
+if "%JAVA_HOME%"=="" (
+  if exist "<local-toolchain-dir>\bin\jdk\jdk-17.0.20.1+1\bin\java.exe" (
+    set "JAVA_HOME=<local-toolchain-dir>\bin\jdk\jdk-17.0.20.1+1"
+  ) else if exist "<local-toolchain-dir>\jdk-17.0.21.1+2\bin\java.exe" (
+    set "JAVA_HOME=<local-toolchain-dir>\jdk-17.0.21.1+2"
+  )
+)
+
 if "%ANDROID_HOME%"=="" (
-  set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+  if exist "<local-toolchain-dir>\sdk" (
+    set "ANDROID_HOME=<local-toolchain-dir>\sdk"
+  ) else (
+    set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+  )
 )
 if "%ANDROID_SDK_ROOT%"=="" (
   set "ANDROID_SDK_ROOT=%ANDROID_HOME%"
@@ -52,7 +64,12 @@ if /i "%TARGET_ABI%"=="arm64-v8a" (
 )
 
 echo Building target ABI: %TARGET_ABI%
-call "%~dp0gradlew.bat" :app:assembleRelease -PtargetAbi=%TARGET_ABI%
+set "LOCAL_GRADLE=<local-toolchain-dir>\gradle\gradle-9.4.1\bin\gradle.bat"
+if exist "%LOCAL_GRADLE%" (
+  call "%LOCAL_GRADLE%" :app:assembleRelease -PtargetAbi=%TARGET_ABI% --offline
+) else (
+  call "%~dp0gradlew.bat" :app:assembleRelease -PtargetAbi=%TARGET_ABI%
+)
 if errorlevel 1 exit /b 1
 
 if not exist "%SOURCE_APK%" (
