@@ -28,8 +28,8 @@ android {
     applicationId = "com.kirin.bilitv"
     minSdk = 23
     targetSdk = 36
-    versionCode = 184
-    versionName = "1.0.84"
+    versionCode = 234
+    versionName = "1.3.16"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     ndk {
@@ -125,3 +125,7 @@ dependencies {
   debugImplementation(libs.compose.ui.test.manifest)
   debugImplementation(libs.compose.ui.tooling)
 }
+
+
+
+

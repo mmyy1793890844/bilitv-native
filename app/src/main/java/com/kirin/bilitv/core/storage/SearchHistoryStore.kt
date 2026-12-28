@@ -33,6 +33,18 @@ class SearchHistoryStore(private val context: Context) {
     }
   }
 
+  suspend fun remove(query: String) {
+    val normalized = query.trim()
+    if (normalized.isBlank()) return
+    context.biliDataStore.edit { preferences ->
+      val current = preferences[Keys.SearchHistory]
+        ?.let(::decodeHistory)
+        .orEmpty()
+      val next = current.filterNot { item -> item.equals(normalized, ignoreCase = true) }
+      if (next.isEmpty()) preferences.remove(Keys.SearchHistory) else preferences[Keys.SearchHistory] = Json.encodeToString(stringListSerializer, next)
+    }
+  }
+
   suspend fun clear() {
     context.biliDataStore.edit { preferences ->
       preferences.remove(Keys.SearchHistory)
@@ -50,6 +62,6 @@ class SearchHistoryStore(private val context: Context) {
   }
 
   private companion object {
-    const val MaxHistorySize = 10
+    const val MaxHistorySize = 30
   }
 }

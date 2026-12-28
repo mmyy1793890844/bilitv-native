@@ -12,6 +12,7 @@ import com.kirin.bilitv.core.player.PlaybackRepository
 import com.kirin.bilitv.core.player.PlaybackRequest
 import com.kirin.bilitv.core.player.PlaybackTrack
 import com.kirin.bilitv.core.player.PlaybackVideoMetadata
+import com.kirin.bilitv.core.player.withPlaybackEpisode
 import kotlinx.coroutines.CancellationException
 
 internal data class PlayerLoadViewState(
@@ -68,11 +69,19 @@ internal class PlayerLoadStateHolder(
           savedCid > 0L && videoMetadata.hasEpisodeCid(savedCid)
         }
         if (latestSavedCid != null) {
-          effectiveRequest = effectiveRequest.copy(cid = latestSavedCid)
+          effectiveRequest = effectiveRequest.withEpisodeCid(videoMetadata, latestSavedCid)
         }
       }
 
-      val cid = effectiveRequest.cid.takeIf { it > 0L }
+      // PGC 历史 oid 可能只是季 id，历史 cid 对应的才是真正要续播的一集；
+      // cid 不在当前季分集列表里时退回元数据解析出的当前集，避免拿错 cid 配错 ep_id。
+      val requestCid = effectiveRequest.cid.takeIf { cid -> cid > 0L }
+      val cidInMetadata = requestCid != null && videoMetadata?.pages?.any { episode -> episode.cid == requestCid } == true
+      val cid = (if (videoMetadata?.pgcMultiVersion == true || videoMetadata?.pages?.any { it.pgcEpId > 0L } == true) {
+        requestCid.takeIf { cidInMetadata } ?: videoMetadata?.cid?.takeIf { it > 0L }
+      } else {
+        requestCid
+      })
         ?: videoMetadata?.cid?.takeIf { it > 0L }
         ?: playbackRepository.resolveCid(effectiveRequest.bvid)
       if (cid <= 0L) {
@@ -93,8 +102,11 @@ internal class PlayerLoadStateHolder(
         qualityPreference = qualityPreference,
       )
       if (info.videoTracks.isEmpty() || info.audioTracks.isEmpty()) {
-        fail(emptyTracksMessage)
-        return null
+        // 2026-12-25：PGC 试看/非 DASH 片源只给 durl 直链（progressiveUrl），不算空轨。
+        if (info.progressiveUrl.isBlank()) {
+          fail(emptyTracksMessage)
+          return null
+        }
       }
 
       val requestedStartPositionMs = if (resolvedRequest.preferredQualityId != null || resolvedRequest.forceStartPosition) {
@@ -198,17 +210,26 @@ private fun PlaybackRequest.withNextHistoryEpisodeIfNeeded(
   metadata: PlaybackVideoMetadata?,
 ): PlaybackRequest {
   if (!advanceToNextHistoryEpisode || metadata == null) return this
+  if (metadata.pgcMultiVersion) return this
   val currentIndex = metadata.pages.indexOfFirst { episode ->
-    (historyPage > 0 && episode.page == historyPage) || (cid > 0L && episode.cid == cid)
+    (pgcEpId > 0L && episode.pgcEpId == pgcEpId) || (cid > 0L && episode.cid == cid) ||
+      (historyPage > 0 && episode.page == historyPage)
   }
   val nextEpisode = metadata.pages.getOrNull(currentIndex + 1) ?: return this
-  return copy(
-    cid = nextEpisode.cid,
-    startPositionMs = 0L,
-    forceStartPosition = true,
-    historyPage = nextEpisode.page,
-    advanceToNextHistoryEpisode = false,
-  )
+  return withPlaybackEpisode(episode = nextEpisode, metadata = metadata)
+}
+
+private fun PlaybackRequest.withEpisodeCid(
+  metadata: PlaybackVideoMetadata?,
+  cid: Long,
+): PlaybackRequest {
+  val episode = metadata?.pages?.firstOrNull { it.cid == cid }
+  return if (episode != null) {
+    withPlaybackEpisode(episode = episode, metadata = metadata, selectedQualityId = preferredQualityId)
+      .copy(startPositionMs = startPositionMs, forceStartPosition = forceStartPosition)
+  } else {
+    copy(cid = cid)
+  }
 }
 
 private fun PlaybackRequest.canUseLatestSavedProgress(): Boolean {
@@ -225,8 +246,13 @@ private fun PlaybackRequest.withResolvedMetadata(
   metadata: PlaybackVideoMetadata?,
   cid: Long,
 ): PlaybackRequest {
+  val episode = metadata?.pages?.firstOrNull { it.cid == cid }
   return copy(
     cid = cid,
+    bvid = episode?.bvid?.takeIf { it.isNotBlank() } ?: bvid,
+    // 2026-12-27：选集/历史续播换 cid 时必须同步 ep_id，否则 PGC playurl 会拿旧 ep_id 取流。
+    pgcEpId = episode?.pgcEpId?.takeIf { it > 0L } ?: pgcEpId,
+    pgcSeasonId = metadata?.pgcSeasonId?.takeIf { it > 0L } ?: pgcSeasonId,
     aid = aid.takeIf { it > 0L } ?: metadata?.aid ?: 0L,
     title = title.ifBlank { metadata?.title.orEmpty() },
     ownerName = ownerName.ifBlank { metadata?.ownerName.orEmpty() },

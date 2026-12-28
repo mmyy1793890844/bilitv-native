@@ -8,6 +8,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kirin.bilitv.R
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.network.VideoRepository
+import com.kirin.bilitv.core.pgc.PgcRepository
+import com.kirin.bilitv.core.pgc.PgcSeasonCard
 import com.kirin.bilitv.core.storage.SearchHistoryStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -20,6 +22,7 @@ import kotlinx.coroutines.launch
 internal class SearchViewModel(
   private val videoRepository: VideoRepository,
   private val searchHistoryStore: SearchHistoryStore,
+  private val pgcRepository: PgcRepository,
 ) : ViewModel() {
   private val _viewState = MutableStateFlow(SearchViewState())
   val viewState: StateFlow<SearchViewState> = _viewState.asStateFlow()
@@ -27,12 +30,27 @@ internal class SearchViewModel(
   private var suggestionsJob: Job? = null
   private var firstPageJob: Job? = null
   private var nextPageJob: Job? = null
+  private var pgcSearchJob: Job? = null
   private var firstPageRequestId = 0
 
   init {
     viewModelScope.launch {
       searchHistoryStore.history.collect { history ->
         _viewState.value = _viewState.value.copy(searchHistory = history)
+      }
+    }
+    // V3 搜索首页右侧「热门影视 · 官方正片」：取电影 PGC 索引前 4 部，真实海报/评分。
+    viewModelScope.launch {
+      val movies = runCatching { pgcRepository.getIndex(2) }.getOrNull().orEmpty()
+      if (movies.isNotEmpty()) {
+        _viewState.value = _viewState.value.copy(hotMovies = movies.take(4))
+      }
+    }
+    // 真实热门搜索：B 站搜索发现 / 热搜接口动态拉取。
+    viewModelScope.launch {
+      val hot = runCatching { videoRepository.getHotSearchKeywords(12) }.getOrNull().orEmpty()
+      if (hot.isNotEmpty()) {
+        _viewState.value = _viewState.value.copy(hotSearchTerms = hot)
       }
     }
   }
@@ -57,8 +75,11 @@ internal class SearchViewModel(
       searchText = query,
       activeQuery = query,
       selectedOrderKey = nextOrderKey,
+      pgcResults = if (queryChanged) emptyList() else current.pgcResults,
+      pgcResultsLoading = true,
       resultState = SearchResultState.Loading,
     )
+    loadPgcResults(query)
     loadFirstPage(query = query, orderKey = nextOrderKey)
   }
 
@@ -70,18 +91,27 @@ internal class SearchViewModel(
     suggestionsJob?.cancel()
     firstPageJob?.cancel()
     nextPageJob?.cancel()
+    pgcSearchJob?.cancel()
     _viewState.value = _viewState.value.copy(
       searchText = "",
       activeQuery = null,
       suggestions = emptyList(),
       selectedOrderKey = SearchSortOptions.first().key,
       resultState = SearchResultState.Loading,
+      pgcResults = emptyList(),
+      pgcResultsLoading = false,
     )
   }
 
   fun clearSearchHistory() {
     viewModelScope.launch {
       searchHistoryStore.clear()
+    }
+  }
+
+  fun removeSearchHistory(query: String) {
+    viewModelScope.launch {
+      searchHistoryStore.remove(query)
     }
   }
 
@@ -102,8 +132,22 @@ internal class SearchViewModel(
   fun retry() {
     val current = _viewState.value
     val query = current.activeQuery ?: return
-    _viewState.value = current.copy(resultState = SearchResultState.Loading)
+    _viewState.value = current.copy(resultState = SearchResultState.Loading, pgcResultsLoading = true)
+    loadPgcResults(query)
     loadFirstPage(query = query, orderKey = current.selectedOrderKey)
+  }
+
+  private fun loadPgcResults(query: String) {
+    pgcSearchJob?.cancel()
+    pgcSearchJob = viewModelScope.launch {
+      val result = runCatching { pgcRepository.searchBangumi(query) }.getOrNull()
+      val latest = _viewState.value
+      if (latest.activeQuery != query) return@launch
+      _viewState.value = latest.copy(
+        pgcResults = result?.seasons.orEmpty(),
+        pgcResultsLoading = false,
+      )
+    }
   }
 
   fun loadNextPage() {
@@ -226,12 +270,14 @@ internal class SearchViewModel(
     fun factory(
       videoRepository: VideoRepository,
       searchHistoryStore: SearchHistoryStore,
+      pgcRepository: PgcRepository,
     ): ViewModelProvider.Factory {
       return viewModelFactory {
         initializer {
           SearchViewModel(
             videoRepository = videoRepository,
             searchHistoryStore = searchHistoryStore,
+            pgcRepository = pgcRepository,
           )
         }
       }
@@ -244,8 +290,14 @@ internal data class SearchViewState(
   val activeQuery: String? = null,
   val suggestions: List<String> = emptyList(),
   val searchHistory: List<String> = emptyList(),
+  val hotSearchTerms: List<String> = emptyList(),
   val selectedOrderKey: String = SearchSortOptions.first().key,
   val resultState: SearchResultState = SearchResultState.Loading,
+  /** V3：官方影视（PGC）搜索结果置顶，与 UP 主视频分栏。 */
+  val pgcResults: List<PgcSeasonCard> = emptyList(),
+  val pgcResultsLoading: Boolean = false,
+  /** V3 搜索首页：热门影视（官方正片）。 */
+  val hotMovies: List<PgcSeasonCard> = emptyList(),
 )
 
 internal sealed interface SearchResultState {

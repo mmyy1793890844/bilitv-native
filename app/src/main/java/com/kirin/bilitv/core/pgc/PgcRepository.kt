@@ -1,10 +1,12 @@
 package com.kirin.bilitv.core.pgc
 
+import android.util.Log
 import com.kirin.bilitv.core.auth.WbiKeyRepository
 import com.kirin.bilitv.core.auth.WbiSigner
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.network.BiliApiClient
 import com.kirin.bilitv.core.network.BiliApiEndpoints
+import com.kirin.bilitv.core.network.BiliNumberParser
 import com.kirin.bilitv.core.network.VideoSummaryMappers
 import com.kirin.bilitv.core.network.asObjectOrNull
 import com.kirin.bilitv.core.network.int
@@ -64,22 +66,86 @@ internal class PgcRepository(
 
   /** 取季详情里的第 1 集（bvid + cid）。打不开或没有正片时返回 null。 */
   suspend fun getFirstEpisode(seasonId: Long): PgcEpisode? {
-    if (seasonId <= 0L) return null
+    return getSeasonDetail(seasonId = seasonId)?.episodes?.firstOrNull()
+  }
 
+  /**
+   * 2026-12-27：取完整季详情（episodes[] + 季类型 + 季标题）。
+   * 同一季下的 episodes 对电影是「原版 / 中文 / 粤配版」等版本，对番剧是各集。
+   * 历史记录的 oid 可能是 season_id 也可能是 ep_id：先按 season_id 查，失败再按 ep_id 反查所属季。
+   */
+  suspend fun getSeasonDetail(seasonId: Long = 0L, epId: Long = 0L): PgcSeasonDetail? {
+    if (seasonId > 0L) {
+      runCatching {
+        fetchSeasonDetail(mapOf("season_id" to seasonId.toString()))
+      }.onFailure { error ->
+        Log.w(LogTag, "season detail by season_id=$seasonId failed", error)
+      }.getOrNull()?.let { return it }
+    }
+    if (epId > 0L) {
+      runCatching {
+        fetchSeasonDetail(mapOf("ep_id" to epId.toString()))
+      }.onFailure { error ->
+        Log.w(LogTag, "season detail by ep_id=$epId failed", error)
+      }.getOrNull()?.let { return it }
+    }
+    return null
+  }
+
+  private suspend fun fetchSeasonDetail(params: Map<String, String>): PgcSeasonDetail? {
     val root = apiClient.getJson(
       url = BiliApiEndpoints.PgcSeasonDetail,
-      params = mapOf("season_id" to seasonId.toString()),
+      params = params,
     ).rootObject()
 
     val code = root.int("code")
     if (code != 0) {
-      throw PgcApiException("season detail(season_id=$seasonId)", code, root.string("message"))
+      throw PgcApiException("season detail($params)", code, root.string("message"))
     }
-
-    val episodes = root.obj("result")?.get("episodes") as? JsonArray ?: return null
-    return episodes
+    val result = root.obj("result") ?: return null
+    val episodes = (result["episodes"] as? JsonArray)
+      .orEmpty()
       .mapNotNull { element -> element.asObjectOrNull()?.toEpisode() }
-      .firstOrNull { episode -> episode.bvid.isNotBlank() && episode.cid > 0L }
+      .filter { episode -> episode.bvid.isNotBlank() && episode.cid > 0L && episode.epId > 0L }
+    if (episodes.isEmpty()) return null
+    return PgcSeasonDetail(
+      seasonId = result.long("season_id").takeIf { it > 0L } ?: params["season_id"]?.toLongOrNull() ?: 0L,
+      seasonType = result.int("type").takeIf { it > 0 } ?: result.int("season_type"),
+      title = result.string("title").ifBlank { result.string("season_title") },
+      episodes = episodes,
+    )
+  }
+
+  /**
+   * 2026-11-28：把 PGC 引用（季 id 或集 id）解析成可播放的一集。
+   *
+   * 观看历史里 `history.oid` 对影视条目可能是 season_id，也可能是 ep_id，
+   * 两种情况都要能吃下；能按 ep_id 匹配就精确匹配，否则退回第一集。
+   */
+  suspend fun resolveEpisode(seasonId: Long, epId: Long): PgcEpisode? {
+    val detail = getSeasonDetail(seasonId = seasonId, epId = epId) ?: return null
+    return detail.episodes.firstOrNull { episode -> episode.epId == epId } ?: detail.episodes.firstOrNull()
+  }
+
+  /**
+   * 2026-12-27：观看历史里电影条目可能只剩普通稿件 bvid/cid，没有 season_id/ep_id。
+   * 普通 view 接口的 redirect_url 会指向 `/bangumi/play/epXXXX`，从里面解出 ep_id 再反查完整季详情，
+   * 这样《头脑特工队》这类多版本电影从历史进入也能弹出原版/中文选择，而不是拿 bvid 去 UGC 取流报 -404。
+   */
+  suspend fun resolveSeasonByBvid(bvid: String): PgcSeasonDetail? {
+    if (bvid.isBlank()) return null
+    val root = apiClient.getJson(
+      url = BiliApiEndpoints.View,
+      params = mapOf("bvid" to bvid),
+    ).rootObject()
+    val code = root.int("code")
+    if (code != 0) {
+      throw PgcApiException("view by bvid($bvid)", code, root.string("message"))
+    }
+    val redirectUrl = root.obj("data")?.string("redirect_url").orEmpty()
+    val epId = parsePgcEpIdFromRedirectUrl(redirectUrl) ?: return null
+    Log.i(LogTag, "resolve pgc by bvid=$bvid redirect=$redirectUrl ep_id=$epId")
+    return getSeasonDetail(epId = epId)
   }
 
   /** 短剧：link 形如 https://www.bilibili.com/video/av113519827622999，转普通稿件拿 bvid/cid。 */
@@ -190,6 +256,8 @@ internal class PgcRepository(
       bvid = bvid,
       cid = long("cid"),
       title = string("title").ifBlank { string("long_title") },
+      longTitle = string("long_title"),
+      durationSeconds = BiliNumberParser.parseDuration(this["duration"]),
     )
   }
 
@@ -202,9 +270,20 @@ internal class PgcRepository(
   }
 
   private companion object {
+    const val LogTag = "BiliTV"
     const val PageSize = 20
     val ShortPlayAidRegex = Regex("/av(\\d+)")
   }
+}
+
+private val PgcEpIdInRedirectUrlRegex = Regex("/ep(\\d+)")
+
+internal fun parsePgcEpIdFromRedirectUrl(redirectUrl: String): Long? {
+  return PgcEpIdInRedirectUrlRegex.find(redirectUrl)
+    ?.groupValues
+    ?.getOrNull(1)
+    ?.toLongOrNull()
+    ?.takeIf { it > 0L }
 }
 
 internal class PgcApiException(

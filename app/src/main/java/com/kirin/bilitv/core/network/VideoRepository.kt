@@ -133,6 +133,10 @@ class VideoRepository(
     return searchVideoRepository.getSearchSuggestions(keyword)
   }
 
+  suspend fun getHotSearchKeywords(limit: Int = 12): List<String> {
+    return searchVideoRepository.getHotSearchKeywords(limit)
+  }
+
   suspend fun getDynamicFeed(offset: String = ""): DynamicFeedPage {
     return userFeedRepository.getDynamicFeed(offset)
   }

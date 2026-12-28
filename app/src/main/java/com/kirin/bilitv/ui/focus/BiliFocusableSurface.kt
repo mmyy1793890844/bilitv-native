@@ -23,7 +23,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.zIndex
@@ -119,9 +119,13 @@ fun BiliFocusableSurface(
           onFocused()
         }
       }
-      .onKeyEvent { event ->
-        if (event.type == KeyEventType.KeyUp && event.key.isConfirmKey) {
-          onClick()
+      // 确认键必须在 KeyDown 触发并同时吞掉 KeyUp：旧实现只在 KeyUp 调 onClick，
+      // 若 KeyDown 被别的控件消费后该控件消失、焦点自动跳到侧栏，残留的 KeyUp 会误触发新焦点项。
+      .onPreviewKeyEvent { event ->
+        if (event.key.isConfirmKey) {
+          if (event.type == KeyEventType.KeyDown) {
+            onClick()
+          }
           true
         } else {
           false

@@ -29,6 +29,23 @@ enum class FeaturedCompletionBehavior(val key: String) {
   }
 }
 
+enum class PlaybackAutoPlayMode(val key: String) {
+  /** 智能连播：有下一 P/下一集就倒计时续播，没有就推荐下一条；长按/确认可立即播放或取消。 */
+  Smart("smart"),
+  /** 列表循环：播完当前列表后从第一条重新开始。 */
+  ListLoop("list_loop"),
+  /** 单集循环：重复播放当前一集。 */
+  SingleLoop("single_loop"),
+  /** 播完停止：不自动切下一部。 */
+  Stop("stop");
+
+  companion object {
+    fun fromKey(key: String?): PlaybackAutoPlayMode {
+      return entries.firstOrNull { mode -> mode.key == key } ?: Smart
+    }
+  }
+}
+
 enum class HomeThemeVariant(val key: String) {
   Pink("pink"),
   Black("black"),
@@ -52,8 +69,11 @@ data class AppSettings(
   val seekPreviewSpritesEnabled: Boolean = true,
   val airJumpAssistantEnabled: Boolean = true,
   val confirmPlaybackExit: Boolean = true,
-  val autoPlayNextEpisode: Boolean = false,
-  val autoPlayRelatedVideo: Boolean = false,
+  // 片尾提前提示：默认剩余 5 秒在右下角弹出小卡，可取消或等倒计时结束自动播放下一集。
+  val playbackAutoPlayMode: PlaybackAutoPlayMode = PlaybackAutoPlayMode.Smart,
+  val completionCountdownSeconds: Int = 5,
+  val autoPlayNextEpisode: Boolean = true,
+  val autoPlayRelatedVideo: Boolean = true,
   val autoReturnHomeOnCompletion: Boolean = false,
   val showClock: Boolean = true,
   val showMiniProgressBar: Boolean = true,

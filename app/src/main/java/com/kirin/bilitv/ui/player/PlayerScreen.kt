@@ -29,9 +29,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -56,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -82,12 +86,17 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kirin.bilitv.R
@@ -110,6 +119,8 @@ import com.kirin.bilitv.core.player.PlaybackRequest
 import com.kirin.bilitv.core.player.PlaybackTrack
 import com.kirin.bilitv.core.player.PlayerComment
 import com.kirin.bilitv.core.player.VideoshotData
+import com.kirin.bilitv.core.settings.PlaybackAutoPlayMode
+import com.kirin.bilitv.core.player.withPlaybackEpisode
 import com.kirin.bilitv.core.player.createTvPlaybackLoadControl
 import com.kirin.bilitv.core.social.VideoInteractionRepository
 import com.kirin.bilitv.ui.common.ClockOverlay
@@ -135,7 +146,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import okhttp3.OkHttpClient
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -154,8 +168,8 @@ fun PlayerScreen(
   seekPreviewSpritesEnabled: Boolean,
   airJumpAssistantEnabled: Boolean,
   confirmPlaybackExit: Boolean,
-  autoPlayNextEpisode: Boolean,
-  autoPlayRelatedVideo: Boolean,
+  autoPlayMode: PlaybackAutoPlayMode,
+  completionCountdownSeconds: Int,
   autoReturnHomeOnCompletion: Boolean,
   showClock: Boolean,
   showMiniProgressBar: Boolean,
@@ -236,6 +250,10 @@ fun PlayerScreen(
   val playbackDurationState = remember { mutableLongStateOf(0L) }
   val playbackBufferedPercentageState = remember { mutableLongStateOf(0L) }
   var danmakuSyncToken by remember { mutableLongStateOf(0L) }
+  // 左右键长按加速：单按 10s 级别，按住最多 ×16；片长越长基础步长越大。
+  val seekAccelerator = remember { SeekAccelerator() }
+  // 加速诊断计数：只在本次播放的头几条打日志。
+  var seekLogCount by remember { mutableIntStateOf(0) }
   var playbackPaused by remember { mutableStateOf(false) }
   // UIUX-01：用户主动点/按「播放」时，控件层保留到 4s 自动隐藏（与精选信息层同一反馈语言）。
   var keepControlsOnNextPlay by remember { mutableStateOf(false) }
@@ -243,6 +261,15 @@ fun PlayerScreen(
   var lastPlaybackExitBackPressMs by remember { mutableLongStateOf(0L) }
   var playbackExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var playbackCompletionToast by remember { mutableStateOf<Toast?>(null) }
+  var completionPrompt by remember { mutableStateOf<PlayerCompletionPrompt?>(null) }
+  // 片尾提前提示：target 在播放中提前解析（下一集/下一部/循环/回首页），剩余 lead 秒时显示；
+  // 取消后本集播完不再自动切走，只有拖回更早位置才会重新武装。
+  var completionTarget by remember { mutableStateOf<PlayerCompletionPrompt?>(null) }
+  var completionCanceledForEnd by remember { mutableStateOf(false) }
+  var completionPromptFocusPrimary by remember { mutableStateOf(true) }
+  val completionLeadSecondsState = rememberUpdatedState(completionCountdownSeconds.coerceIn(5, 15))
+  val completionAutoPlayModeState = rememberUpdatedState(autoPlayMode)
+  val completionAutoReturnHomeState = rememberUpdatedState(autoReturnHomeOnCompletion)
   var playerExitJob by remember { mutableStateOf<Job?>(null) }
   val playerCompletionCoordinator = remember { PlayerCompletionCoordinator() }
   val completionReported = playerCompletionCoordinator.reported
@@ -251,9 +278,32 @@ fun PlayerScreen(
     // A2/A8：编解码回退打开（H.265 硬解失败时降级出画，不报 Source error）；
     // 用 media3 自带的 setWakeMode 保屏，去掉手写 SCREEN_BRIGHT_WAKE_LOCK（长播省电/不烧屏）；
     // A4：4K 长 GOP 用 CLOSEST_SYNC seek，不用 EXACT。
-    val renderersFactory = DefaultRenderersFactory(context)
+    // 2026-12-27：DefaultRenderersFactory 默认用 DEFAULT_AUDIO_CAPABILITIES（只支持 PCM），
+    // 即使选了杜比 E-AC-3 音轨也只能 PCM 解码，无法 HDMI 直通到电视/回音壁触发杜比。
+    // 改用系统上报的 AudioCapabilities（按 HDMI EDID 探测 AC3/EAC3 等直通格式）。
+    val renderersFactory = object : DefaultRenderersFactory(context) {
+      override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+      ): AudioSink? {
+        val audioCapabilities = AudioCapabilities.getCapabilities(context)
+        return DefaultAudioSink.Builder(context)
+          .setEnableFloatOutput(enableFloatOutput)
+          .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+          .setAudioCapabilities(audioCapabilities)
+          .build()
+      }
+    }
       .setEnableDecoderFallback(true)
       .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+    val audioCapabilitiesForLog = AudioCapabilities.getCapabilities(context)
+    Log.i(
+      "BiliTVNative:Playback",
+      "audio output capabilities=$audioCapabilitiesForLog " +
+        "ac3Passthrough=${audioCapabilitiesForLog.supportsEncoding(C.ENCODING_AC3)} " +
+        "eac3Passthrough=${audioCapabilitiesForLog.supportsEncoding(C.ENCODING_E_AC3)}",
+    )
     ExoPlayer.Builder(context)
       .setRenderersFactory(renderersFactory)
       .setLoadControl(createTvPlaybackLoadControl())
@@ -307,6 +357,15 @@ fun PlayerScreen(
     danmakuSettings = storedDanmakuSettings
   }
 
+  // FIX-BG-PAUSE：全屏播放页此前只有 setOwnerActive、没有 registerPlayer，
+  // 于是 AppBackgroundRelease.pauseForBackground() 遍历不到这个播放器 ——
+  // 切到别的应用后视频还在后台放。这里补上注册（isIdle 恒 false：全屏播放器不参与回收，
+  // 只借后台暂停通道停住它）。
+  DisposableEffect(player) {
+    val unregister = AppBackgroundRelease.registerPlayer(player) { false }
+    onDispose { unregister() }
+  }
+
   DisposableEffect(Unit) {
     // T-30：播放页整段都算「有播放任务」，退后台不回收（避免打断正在播的点播）。
     AppBackgroundRelease.setOwnerActive(PlaybackOwners.PlayerScreen, true)
@@ -350,7 +409,81 @@ fun PlayerScreen(
 
   fun cancelPendingCompletionAction() {
     playerCompletionCoordinator.cancelPendingAction()
+    completionPrompt = null
     cancelPlaybackCompletionToast()
+  }
+
+  /** 用户主动取消当前倒计时卡片：片尾前取消会把「本集不自动切走」记住到播放结束。 */
+  fun cancelCompletionPromptByUser() {
+    val wasPreEnd = !playerCompletionCoordinator.reported
+    playerCompletionCoordinator.cancelPendingAction()
+    completionPrompt = null
+    cancelPlaybackCompletionToast()
+    if (wasPreEnd) {
+      completionCanceledForEnd = true
+      completionPromptFocusPrimary = true
+      Log.i(PlayerCompletionLogTag, "Pre-end completion prompt canceled by user")
+    } else {
+      Log.i(PlayerCompletionLogTag, "Post-end completion prompt canceled by user")
+    }
+  }
+
+  /**
+   * 片尾提前提示唯一入口（由进度轮询每 200ms/500ms 调用）：
+   * 距片尾 lead 秒时显示右下角小卡，倒计时直接由播放进度换算，暂停/倍速/拖动进度都不会跑偏。
+   */
+  fun updatePreEndCompletionPrompt(positionMs: Long, durationMs: Long) {
+    if (playerCompletionCoordinator.reported) return
+    if (playerState !is PlayerScreenState.Ready) {
+      if (completionPrompt != null) completionPrompt = null
+      return
+    }
+    val leadSeconds = completionLeadSecondsState.value
+    val leadMs = leadSeconds * 1_000L
+    val remainingMs = durationMs - positionMs
+    if (remainingMs <= 0L) return
+    if (remainingMs > leadMs + 2_000L) {
+      if (completionCanceledForEnd) {
+        completionCanceledForEnd = false
+        Log.i(PlayerCompletionLogTag, "Pre-end completion prompt re-armed after seek back remainingMs=$remainingMs")
+      }
+      if (completionPrompt != null) completionPrompt = null
+      return
+    }
+    if (completionCanceledForEnd || completionAutoPlayModeState.value == PlaybackAutoPlayMode.Stop) {
+      if (completionPrompt != null) completionPrompt = null
+      return
+    }
+    val target = completionTarget
+    if (target == null) {
+      if (completionPrompt != null) completionPrompt = null
+      return
+    }
+    val blocked = activePanel != PlayerPanel.None ||
+      previewPositionMs != null ||
+      showUnfollowConfirm ||
+      tripleActions.menuVisible ||
+      touchSeekActive
+    if (blocked) {
+      if (completionPrompt != null) completionPrompt = null
+      return
+    }
+    if (remainingMs > leadMs) {
+      if (completionPrompt != null) completionPrompt = null
+      return
+    }
+    val seconds = ((remainingMs + 999L) / 1_000L).toInt().coerceIn(1, leadSeconds)
+    val nextPrompt = target.copy(secondsRemaining = seconds)
+    if (completionPrompt == null) {
+      completionPromptFocusPrimary = true
+      Log.i(
+        PlayerCompletionLogTag,
+        "Pre-end completion prompt shown kind=${nextPrompt.kind} title=${nextPrompt.title} remainingMs=$remainingMs seconds=$seconds",
+      )
+    }
+    if (completionPrompt != nextPrompt) {
+      completionPrompt = nextPrompt
+    }
   }
 
   fun resetOnlineCountPolling() {
@@ -430,6 +563,8 @@ fun PlayerScreen(
 
   fun commitPreviewSeek(revealControls: Boolean = controlsVisible || progressFocused) {
     val target = previewPositionMs ?: return
+    // 一次拖动结束，加速倍数归零，下次单按回到 ×1。
+    seekAccelerator.reset()
     player.seekTo(target.coerceIn(0L, maxDurationMs().takeIf { it > 0L } ?: Long.MAX_VALUE))
     playbackPositionState.longValue = target
     danmakuSyncToken += 1L
@@ -446,11 +581,21 @@ fun PlayerScreen(
     val basePosition = previewPositionMs
       ?: player.currentPosition.takeIf { it >= 0L }
       ?: playbackPositionState.longValue
-    val target = (basePosition + deltaMs).coerceIn(0L, maxDuration)
+    // FIX-SEEK-HOLD-ACCEL：按住左右键时步长按持续时间逐级放大（×2→×16），
+    // 基础步长随片长自适应（10s~120s）；两小时以上的片子不用再按几百下。
+    val step = seekAccelerator.nextStep(maxDurationMs(), SystemClock.elapsedRealtime())
+    val signedDelta = if (deltaMs < 0L) -step.deltaMs else step.deltaMs
+    val target = (basePosition + signedDelta).coerceIn(0L, maxDuration)
+    if (seekLogCount++ < SeekLogLimit) {
+      android.util.Log.i(
+        SeekLogTag,
+        "seek_preview mult=${step.multiplier} delta=${step.deltaMs} base=$basePosition target=$target",
+      )
+    }
     previewPositionMs = alignPreviewTarget(
       targetMs = target,
       currentPreviewMs = previewPositionMs,
-      deltaMs = deltaMs,
+      deltaMs = signedDelta,
       maxDurationMs = maxDuration,
     )
     activePanel = PlayerPanel.None
@@ -563,6 +708,7 @@ fun PlayerScreen(
       bvid = state.info.bvid,
       cid = state.info.cid,
       progressSeconds = progressSeconds,
+      aid = displayRequest.aid,
     )
   }
 
@@ -610,21 +756,20 @@ fun PlayerScreen(
       onExitFrameReady(exitFrame)
       onFinished()
       if (readyInfo != null) {
-        launch {
-          runCatching {
-            playbackRepository.saveProgress(
-              bvid = readyInfo.bvid,
-              cid = readyInfo.cid,
-              positionMs = exitPositionMs,
-              durationMs = exitDurationMs,
-            )
-            playbackRepository.reportProgress(
-              bvid = readyInfo.bvid,
-              cid = readyInfo.cid,
-              progressSeconds = (exitPositionMs / 1000L).toInt(),
-            )
-          }
-        }
+        // 退出动画先走，落盘与心跳交给 PlaybackRepository 的应用级 scope；
+        // 挂在 UI scope 上会在 Composable 离开时整体取消，云端就丢这一条观看记录。
+        playbackRepository.saveProgressInBackground(
+          bvid = readyInfo.bvid,
+          cid = readyInfo.cid,
+          positionMs = exitPositionMs,
+          durationMs = exitDurationMs,
+        )
+        playbackRepository.reportProgressInBackground(
+          bvid = readyInfo.bvid,
+          cid = readyInfo.cid,
+          progressSeconds = (exitPositionMs / 1000L).toInt(),
+          aid = displayRequest.aid,
+        )
       }
     }
   }
@@ -816,6 +961,9 @@ fun PlayerScreen(
 
 	  fun startPlaybackRequest(nextRequest: PlaybackRequest, clearMetadata: Boolean) {
 	    cancelPendingCompletionAction()
+	    completionTarget = null
+	    completionCanceledForEnd = false
+	    completionPromptFocusPrimary = true
 	    resetOnlineCountPolling()
 	    playerSidePanelStateHolder.clearVideos()
 	    commentsLoadJob?.cancel()
@@ -833,52 +981,161 @@ fun PlayerScreen(
 	    controlsVisible = false
 	  }
 
+  fun replayCurrentRequest(): PlaybackRequest {
+    return displayRequest.copy(
+      startPositionMs = 0L,
+      preferredQualityId = selectedQuality?.id,
+      forceStartPosition = true,
+      advanceToNextHistoryEpisode = false,
+    )
+  }
+
+  fun activateCompletionPromptNow() {
+    val prompt = completionPrompt ?: return
+    val wasPreEnd = !playerCompletionCoordinator.reported
+    completionPrompt = null
+    completionPromptFocusPrimary = true
+    Log.i(
+      PlayerCompletionLogTag,
+      "Completion prompt activated kind=${prompt.kind} title=${prompt.title} preEnd=$wasPreEnd",
+    )
+    if (wasPreEnd) {
+      // 提前点「自动播放」时把本集进度记到当前点，再切下一集。
+      saveAndReportProgress()
+    }
+    if (prompt.exitHome) {
+      exitPlayer()
+    } else {
+      prompt.request?.let { nextRequest ->
+        startPlaybackRequest(nextRequest, clearMetadata = prompt.clearMetadata)
+      }
+    }
+  }
+
+  suspend fun PlayerCompletionActionScope.awaitCompletionPrompt(prompt: PlayerCompletionPrompt) {
+    val total = completionCountdownSeconds.coerceIn(5, 15)
+    completionPromptFocusPrimary = true
+    Log.i(
+      PlayerCompletionLogTag,
+      "Post-end completion prompt shown kind=${prompt.kind} title=${prompt.title} seconds=$total",
+    )
+    completionPrompt = prompt.copy(secondsRemaining = total)
+    repeat(total) {
+      if (!delayIfActive(1_000L)) return
+      val latest = completionPrompt ?: return
+      completionPrompt = latest.copy(secondsRemaining = (latest.secondsRemaining - 1).coerceAtLeast(0))
+    }
+    val ready = completionPrompt ?: return
+    if (ready.secondsRemaining > 0) return
+    completionPrompt = null
+    Log.i(
+      PlayerCompletionLogTag,
+      "Post-end completion prompt auto-activated kind=${ready.kind} title=${ready.title}",
+    )
+    if (ready.exitHome) {
+      exitPlayer()
+    } else {
+      ready.request?.let { nextRequest ->
+        startPlaybackRequest(nextRequest, clearMetadata = ready.clearMetadata)
+      }
+    }
+  }
+
   fun scheduleCompletionAction() {
     playerCompletionCoordinator.launchAction(coroutineScope) {
-      if (autoPlayNextEpisode) {
-        val videoMetadata = resolveDisplayMetadata()
-        if (!isActive()) return@launchAction
-        val nextEpisode = displayRequest.nextEpisodeCompletion(
-          metadata = videoMetadata,
-          selectedQualityId = selectedQuality?.id,
+      if (autoPlayMode == PlaybackAutoPlayMode.Stop) {
+        showPlaybackCompletionToast(context.getString(R.string.player_completion_stopped))
+        return@launchAction
+      }
+      if (autoPlayMode == PlaybackAutoPlayMode.SingleLoop) {
+        awaitCompletionPrompt(
+          PlayerCompletionPrompt(
+            kind = PlayerCompletionKind.Replay,
+            title = displayRequest.title.ifBlank { context.getString(R.string.player_completion_replay) },
+            request = replayCurrentRequest(),
+            replay = true,
+          ),
         )
-        if (nextEpisode != null) {
-          showPlaybackCompletionToast(
-            context.getString(
-              R.string.player_completion_next_episode_toast,
-              textConverter.convert(nextEpisode.title),
-            ),
-          )
-          if (delayIfActive(CompletionActionDelayMs)) {
-            startPlaybackRequest(nextEpisode.request, clearMetadata = false)
-          }
-          return@launchAction
-        }
+        return@launchAction
       }
 
-      if (autoPlayRelatedVideo) {
-        val relatedVideo = runCatching {
-          videoRepository.getRelatedVideos(displayRequest.bvid)
-            .firstCompletionRelatedVideo(displayRequest.bvid)
-        }.getOrNull()
-        if (!isActive()) return@launchAction
-        if (relatedVideo != null) {
-          showPlaybackCompletionToast(
-            context.getString(R.string.player_completion_related_toast, textConverter.convert(relatedVideo.title)),
+      val videoMetadata = resolveDisplayMetadata()
+      if (!isActive()) return@launchAction
+      val pages = videoMetadata?.pages.orEmpty()
+      val nextEpisode = displayRequest.nextEpisodeCompletion(
+        metadata = videoMetadata,
+        selectedQualityId = selectedQuality?.id,
+      )
+
+      if (autoPlayMode == PlaybackAutoPlayMode.ListLoop) {
+        val canLoopSeries = videoMetadata?.pgcMultiVersion != true && pages.isNotEmpty()
+        val loopRequest = when {
+          nextEpisode != null -> nextEpisode.request
+          canLoopSeries -> displayRequest.withPlaybackEpisode(
+            episode = pages.first(),
+            metadata = videoMetadata,
+            selectedQualityId = selectedQuality?.id,
           )
-          if (delayIfActive(CompletionActionDelayMs)) {
-            startPlaybackRequest(relatedVideo.toPlaybackRequest(), clearMetadata = true)
-          }
-          return@launchAction
+          else -> replayCurrentRequest()
         }
+        val loopTitle = when {
+          nextEpisode != null -> nextEpisode.title
+          canLoopSeries -> pages.first().title.ifBlank { displayRequest.title }
+          else -> displayRequest.title
+        }
+        awaitCompletionPrompt(
+          PlayerCompletionPrompt(
+            kind = when {
+              nextEpisode != null -> PlayerCompletionKind.NextEpisode
+              canLoopSeries -> PlayerCompletionKind.LoopStart
+              else -> PlayerCompletionKind.Replay
+            },
+            title = loopTitle.ifBlank { context.getString(R.string.player_completion_replay) },
+            request = loopRequest,
+          ),
+        )
+        return@launchAction
+      }
+
+      // Smart：优先下一集，其次相关推荐，最后按设置回首页。
+      if (nextEpisode != null) {
+        awaitCompletionPrompt(
+          PlayerCompletionPrompt(
+            kind = PlayerCompletionKind.NextEpisode,
+            title = nextEpisode.title.ifBlank { displayRequest.title },
+            request = nextEpisode.request,
+          ),
+        )
+        return@launchAction
+      }
+
+      val relatedVideo = runCatching {
+        videoRepository.getRelatedVideos(displayRequest.bvid)
+          .firstCompletionRelatedVideo(displayRequest.bvid)
+      }.getOrNull()
+      if (!isActive()) return@launchAction
+      if (relatedVideo != null) {
+        awaitCompletionPrompt(
+          PlayerCompletionPrompt(
+            kind = PlayerCompletionKind.NextVideo,
+            title = relatedVideo.title,
+            request = relatedVideo.toPlaybackRequest(),
+            clearMetadata = true,
+          ),
+        )
+        return@launchAction
       }
 
       if (autoReturnHomeOnCompletion) {
-        showPlaybackCompletionToast(context.getString(R.string.player_completion_home_toast))
-        if (delayIfActive(CompletionActionDelayMs)) {
-          cancelPlaybackCompletionToast()
-          exitPlayer()
-        }
+        awaitCompletionPrompt(
+          PlayerCompletionPrompt(
+            kind = PlayerCompletionKind.Home,
+            title = context.getString(R.string.player_completion_home_toast),
+            exitHome = true,
+          ),
+        )
+      } else {
+        showPlaybackCompletionToast(context.getString(R.string.player_completion_stopped))
       }
     }
   }
@@ -893,6 +1150,30 @@ fun PlayerScreen(
     controlsVisible = true
     playbackPaused = true
     saveAndReportProgress(CompletedProgressSeconds)
+    if (completionCanceledForEnd) {
+      completionPrompt = null
+      completionPromptFocusPrimary = true
+      Log.i(PlayerCompletionLogTag, "Playback completed with pre-end autoplay canceled; stay at end")
+      showPlaybackCompletionToast(context.getString(R.string.player_completion_canceled))
+      return
+    }
+    val target = completionTarget
+    if (target != null) {
+      // 片尾前提示已经解析好目标：不等待，直接切到下一集/下一部（或回首页）。
+      completionPrompt = null
+      Log.i(
+        PlayerCompletionLogTag,
+        "Playback completed; auto-start pre-end target kind=${target.kind} title=${target.title}",
+      )
+      if (target.exitHome) {
+        exitPlayer()
+      } else {
+        target.request?.let { nextRequest ->
+          startPlaybackRequest(nextRequest, clearMetadata = target.clearMetadata)
+        }
+      }
+      return
+    }
     scheduleCompletionAction()
   }
 
@@ -902,7 +1183,8 @@ fun PlayerScreen(
   fun panelItemCount(): Int {
     val info = (playerState as? PlayerScreenState.Ready)?.info
     return when (activePanel) {
-      PlayerPanel.Main -> PlayerMainRow.Full.size
+      PlayerPanel.Main -> PlayerMainRow.SettingsOnly.size
+      PlayerPanel.Content -> PlayerMainRow.Content.size
       PlayerPanel.Quality -> info?.qualities?.size?.coerceAtLeast(1) ?: 1
       PlayerPanel.Danmaku -> 7
       PlayerPanel.Speed -> PlayerSpeedOptions.size
@@ -947,6 +1229,11 @@ fun PlayerScreen(
           videoRepository.getRelatedVideos(displayRequest.bvid)
         }
       }
+      // UIUX-02：内容入口两行 = 选集 / UP主视频，与设置面板的画质/倍速分开。
+      PlayerPanel.Content -> when (focusedPanelIndex) {
+        0 -> openPanel(PlayerPanel.Episodes)
+        1 -> openUpVideos(UpVideoOrderLatest)
+      }
       PlayerPanel.Quality -> {
         val quality = info.qualities.getOrNull(focusedPanelIndex) ?: return
         playerLoadStateHolder.selectQuality(
@@ -971,11 +1258,10 @@ fun PlayerScreen(
         val episode = metadata?.pages?.getOrNull(focusedPanelIndex) ?: return
         coroutineScope.launch {
           saveAndReportProgressNow()
-          val nextRequest = displayRequest.copy(
-            cid = episode.cid,
-            startPositionMs = 0L,
-            preferredQualityId = selectedQuality?.id,
-            forceStartPosition = true,
+          val nextRequest = displayRequest.withPlaybackEpisode(
+            episode = episode,
+            metadata = metadata,
+            selectedQualityId = selectedQuality?.id,
           )
           startPlaybackRequest(nextRequest, clearMetadata = false)
         }
@@ -1095,19 +1381,40 @@ fun PlayerScreen(
     showControls()
   }
 
+  /** V3：底部「下一部」主控件，手动跳到同剧下一集；没有下一集时明确提示。 */
+  fun playNextEpisodeManually() {
+    showControls()
+    coroutineScope.launch {
+      val nextEpisode = displayRequest.nextEpisodeCompletion(
+        metadata = resolveDisplayMetadata(),
+        selectedQualityId = selectedQuality?.id,
+      )
+      if (nextEpisode == null) {
+        Toast.makeText(context, "没有下一部了", Toast.LENGTH_SHORT).show()
+        return@launch
+      }
+      saveAndReportProgressNow()
+      startPlaybackRequest(nextEpisode.request, clearMetadata = false)
+    }
+  }
+
   fun activateFocusedControl() {
     when (focusedControl) {
       // vc149：鼠标/触摸点按点赞键 = 短按点赞；长按三连走遥控器按键路径（onPressStart/End）。
+      // UIUX-02：三连保持不变——短按点赞，长按由按键路径弹菜单。
       PlayerControl.Like -> tripleActions.toggleLike()
-      // UIUX-01：普通播放补上播放/暂停键，行为和精选的同一颗按钮完全一致（同一个 togglePlayback）。
+      // UIUX-02：第 1 项视频播放/暂停。
       PlayerControl.PlayPause -> togglePlayback()
-      PlayerControl.Quality -> openPanel(PlayerPanel.Quality)
+      // UIUX-02：第 3 项弹幕开关。
       PlayerControl.Danmaku -> {
         persistDanmakuSettings(danmakuSettings.copy(enabled = !danmakuSettings.enabled))
         showControls()
       }
-      PlayerControl.Speed -> cyclePlaybackSpeed()
+      // UIUX-02：第 4 项内容入口，进入「选集 / UP主视频」面板。
+      PlayerControl.Content -> openPanel(PlayerPanel.Content)
+      // UIUX-02：最后一项保留设置（画质、倍速仍在这里调）。
       PlayerControl.Settings -> openPanel(PlayerPanel.Main)
+      PlayerControl.Next -> playNextEpisodeManually()
     }
   }
 
@@ -1129,6 +1436,7 @@ fun PlayerScreen(
       PlayerPanel.Main,
       PlayerPanel.Danmaku,
       PlayerPanel.Episodes -> openPanel(panel)
+      PlayerPanel.Content -> openPanel(PlayerPanel.Content)
       PlayerPanel.UpVideos -> openUpVideos(UpVideoOrderLatest)
       PlayerPanel.RelatedVideos -> {
         openVideoListPanel(
@@ -1184,6 +1492,25 @@ fun PlayerScreen(
           error,
         )
         playerLoadStateHolder.fail(error.message.orEmpty())
+      }
+
+      override fun onTracksChanged(tracks: Tracks) {
+        // 真机验证用：确认 4K/HDR/杜比视界/120fps 以及杜比 E-AC-3 / Hi-Res FLAC 真的被选中。
+        val video = player.videoFormat
+        val audio = player.audioFormat
+        Log.i(
+          "BiliTVNative:Playback",
+          "tracks changed video=" +
+            (video?.let { format ->
+              "${format.width}x${format.height}@${format.frameRate}fps mime=${format.sampleMimeType} codecs=${format.codecs} " +
+                "bitrate=${format.bitrate} hdr=${format.colorInfo?.colorSpace}/${format.colorInfo?.colorTransfer}"
+            } ?: "none") +
+            " audio=" +
+            (audio?.let { format ->
+              "mime=${format.sampleMimeType} codecs=${format.codecs} ch=${format.channelCount} " +
+                "sampleRate=${format.sampleRate} bitrate=${format.bitrate} pcm=${format.pcmEncoding}"
+            } ?: "none"),
+        )
       }
 
       override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1243,6 +1570,9 @@ fun PlayerScreen(
 
   LaunchedEffect(activeRequest, playbackCodecPreference, playbackQualityPreference, loadRetryToken) {
 	    cancelPendingCompletionAction()
+	    completionTarget = null
+	    completionCanceledForEnd = false
+	    completionPromptFocusPrimary = true
 	    previewPositionMs = null
 	    touchGestureStateHolder.clearSeek()
 	    playbackPositionState.longValue = 0L
@@ -1274,15 +1604,20 @@ fun PlayerScreen(
     try {
       val info = readyState.info
       currentCodecText = info.videoTracks.firstOrNull()?.codecLabel().orEmpty()
-      val mediaSource = DashMediaSource.Factory(
-        DefaultDataSource.Factory(
-          context,
-          BiliMediaDataSourceFactory(
-            client = playbackHttpClient,
-            headers = info.headers,
-          ).create(),
-        ),
-      ).createMediaSource(buildDashMediaItem(info))
+      val dataSourceFactory = DefaultDataSource.Factory(
+        context,
+        BiliMediaDataSourceFactory(
+          client = playbackHttpClient,
+          headers = info.headers,
+        ).create(),
+      )
+      // 2026-12-25：PGC 试看片源只有 durl 直链（mp4），没有 DASH 轨；这时改走 ProgressiveMediaSource。
+      val mediaSource = if (info.progressiveUrl.isNotBlank()) {
+        ProgressiveMediaSource.Factory(dataSourceFactory)
+          .createMediaSource(MediaItem.fromUri(info.progressiveUrl))
+      } else {
+        DashMediaSource.Factory(dataSourceFactory).createMediaSource(buildDashMediaItem(info))
+      }
       player.setMediaSource(mediaSource)
       player.prepare()
       player.setPlaybackSpeed(playbackSpeed)
@@ -1297,6 +1632,150 @@ fun PlayerScreen(
       throw error
     } catch (error: Exception) {
       playerLoadStateHolder.fail(error.message.orEmpty())
+    }
+  }
+
+  // 2026-12-25：PGC 付费/会员片在当前账号无完整观看权限时，接口只回试看片源（is_preview=1）。
+  // 试看能正常播，但要用一句提示说明「为什么不是全片」，避免用户以为播放器又坏了。
+  LaunchedEffect(playerState) {
+    val ready = playerState as? PlayerScreenState.Ready ?: return@LaunchedEffect
+    if (ready.info.isPreview) {
+      Toast.makeText(context, context.getString(R.string.player_pgc_preview_toast), Toast.LENGTH_LONG).show()
+    }
+  }
+
+  // 片尾提前提示的目标解析：有下一集时纯本地计算；没有下一集时在片尾前约 10 秒预取相关推荐，
+  // 这样剩余 5 秒弹卡时标题和切换目标都已就绪，播完可以立刻切走。
+  LaunchedEffect(
+    playerState,
+    displayRequest,
+    metadata,
+    autoPlayMode,
+    completionCountdownSeconds,
+    autoReturnHomeOnCompletion,
+  ) {
+    completionTarget = null
+    completionCanceledForEnd = false
+    completionPrompt = null
+    if (playerState !is PlayerScreenState.Ready) return@LaunchedEffect
+    if (autoPlayMode == PlaybackAutoPlayMode.Stop) return@LaunchedEffect
+    when (autoPlayMode) {
+      PlaybackAutoPlayMode.SingleLoop -> {
+        val target = PlayerCompletionPrompt(
+          kind = PlayerCompletionKind.Replay,
+          title = displayRequest.title.ifBlank { context.getString(R.string.player_completion_replay) },
+          request = replayCurrentRequest(),
+          replay = true,
+        )
+        completionTarget = target
+        Log.i(
+          PlayerCompletionLogTag,
+          "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
+        )
+      }
+      PlaybackAutoPlayMode.ListLoop -> {
+        val videoMetadata = resolveDisplayMetadata()
+        if (!isActive) return@LaunchedEffect
+        val pages = videoMetadata?.pages.orEmpty()
+        val nextEpisode = displayRequest.nextEpisodeCompletion(
+          metadata = videoMetadata,
+          selectedQualityId = selectedQuality?.id,
+        )
+        val canLoopSeries = videoMetadata?.pgcMultiVersion != true && pages.isNotEmpty()
+        val loopRequest = when {
+          nextEpisode != null -> nextEpisode.request
+          canLoopSeries -> displayRequest.withPlaybackEpisode(
+            episode = pages.first(),
+            metadata = videoMetadata,
+            selectedQualityId = selectedQuality?.id,
+          )
+          else -> replayCurrentRequest()
+        }
+        val loopTitle = when {
+          nextEpisode != null -> nextEpisode.title
+          canLoopSeries -> pages.first().title.ifBlank { displayRequest.title }
+          else -> displayRequest.title
+        }
+        val kind = when {
+          nextEpisode != null -> PlayerCompletionKind.NextEpisode
+          canLoopSeries -> PlayerCompletionKind.LoopStart
+          else -> PlayerCompletionKind.Replay
+        }
+        val target = PlayerCompletionPrompt(
+          kind = kind,
+          title = loopTitle.ifBlank { context.getString(R.string.player_completion_replay) },
+          request = loopRequest,
+          replay = kind == PlayerCompletionKind.Replay,
+        )
+        completionTarget = target
+        Log.i(
+          PlayerCompletionLogTag,
+          "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
+        )
+      }
+      PlaybackAutoPlayMode.Smart -> {
+        val videoMetadata = resolveDisplayMetadata()
+        if (!isActive) return@LaunchedEffect
+        val nextEpisode = displayRequest.nextEpisodeCompletion(
+          metadata = videoMetadata,
+          selectedQualityId = selectedQuality?.id,
+        )
+        if (nextEpisode != null) {
+          val target = PlayerCompletionPrompt(
+            kind = PlayerCompletionKind.NextEpisode,
+            title = nextEpisode.title.ifBlank { displayRequest.title },
+            request = nextEpisode.request,
+          )
+          completionTarget = target
+          Log.i(
+            PlayerCompletionLogTag,
+            "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
+          )
+          return@LaunchedEffect
+        }
+        // 没有下一集/列表目标：等到快结束再取相关推荐，避免每条视频一开播就多打一次接口。
+        val preloadLeadMs = completionCountdownSeconds.coerceIn(5, 15) * 1_000L + RelatedPreloadBufferMs
+        while (isActive) {
+          val durationMs = playbackDurationState.longValue
+          val remainingMs = durationMs - playbackPositionState.longValue
+          if (durationMs > 0L && remainingMs <= 0L) return@LaunchedEffect
+          if (durationMs > 0L && remainingMs <= preloadLeadMs) break
+          delay(PreEndPromptPollMs)
+        }
+        if (!isActive) return@LaunchedEffect
+        val relatedVideo = runCatching {
+          videoRepository.getRelatedVideos(displayRequest.bvid)
+            .firstCompletionRelatedVideo(displayRequest.bvid)
+        }.getOrNull()
+        if (!isActive) return@LaunchedEffect
+        if (relatedVideo != null) {
+          val target = PlayerCompletionPrompt(
+            kind = PlayerCompletionKind.NextVideo,
+            title = relatedVideo.title,
+            request = relatedVideo.toPlaybackRequest(),
+            clearMetadata = true,
+          )
+          completionTarget = target
+          Log.i(
+            PlayerCompletionLogTag,
+            "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
+          )
+        } else if (autoReturnHomeOnCompletion) {
+          val target = PlayerCompletionPrompt(
+            kind = PlayerCompletionKind.Home,
+            title = context.getString(R.string.player_completion_home_toast),
+            exitHome = true,
+          )
+          completionTarget = target
+          Log.i(
+            PlayerCompletionLogTag,
+            "Prepared completion target kind=${target.kind} title=${target.title} bvid=${displayRequest.bvid}",
+          )
+        } else {
+          Log.i(PlayerCompletionLogTag, "No completion target resolved bvid=${displayRequest.bvid}")
+        }
+      }
+      PlaybackAutoPlayMode.Stop -> Unit
     }
   }
 
@@ -1366,9 +1845,20 @@ fun PlayerScreen(
       }
       if (playerState is PlayerScreenState.Ready) {
         handleAirJumpPosition(currentPositionMs)
+        updatePreEndCompletionPrompt(currentPositionMs, playbackDurationState.longValue)
       }
-      // A8：控件隐藏时降频到 1000ms（进度条此刻不显示，没必要 500ms 刷）。
-      delay(if (mostlyHidden) HiddenProgressPollMs else BiliMotion.PlayerProgressUpdateMs)
+      val completionLeadMs = completionLeadSecondsState.value * 1_000L
+      val nearEndPoll = playerState is PlayerScreenState.Ready &&
+        playbackDurationState.longValue > 0L &&
+        (playbackDurationState.longValue - currentPositionMs) in 1L..(completionLeadMs + 2_000L)
+      // A8：控件隐藏时降频到 1000ms；片尾前 5 秒窗口升频到 200ms，让倒计时和弹出时刻更准。
+      delay(
+        when {
+          nearEndPoll -> PreEndPromptPollMs
+          mostlyHidden -> HiddenProgressPollMs
+          else -> BiliMotion.PlayerProgressUpdateMs
+        },
+      )
     }
   }
 
@@ -1478,6 +1968,36 @@ fun PlayerScreen(
         }
         if (event.type != KeyEventType.KeyDown) {
           return@onPreviewKeyEvent false
+        }
+        if (completionPrompt != null) {
+          return@onPreviewKeyEvent when (event.key) {
+            Key.Back -> {
+              cancelCompletionPromptByUser()
+              true
+            }
+            Key.DirectionLeft,
+            Key.DirectionRight -> {
+              completionPromptFocusPrimary = !completionPromptFocusPrimary
+              Log.i(
+                PlayerCompletionLogTag,
+                "Completion prompt focus moved to ${if (completionPromptFocusPrimary) "auto" else "cancel"}",
+              )
+              true
+            }
+            Key.DirectionUp,
+            Key.DirectionDown -> true
+            Key.DirectionCenter,
+            Key.Enter,
+            Key.NumPadEnter -> {
+              if (completionPromptFocusPrimary) {
+                activateCompletionPromptNow()
+              } else {
+                cancelCompletionPromptByUser()
+              }
+              true
+            }
+            else -> false
+          }
         }
         if (showUnfollowConfirm) {
           return@onPreviewKeyEvent when (event.key) {
@@ -1604,6 +2124,7 @@ fun PlayerScreen(
               activePanel != PlayerPanel.None -> {
                 when {
                   activePanel == PlayerPanel.Main -> activateFocusedPanelItem()
+                  activePanel == PlayerPanel.Content -> activateFocusedPanelItem()
                   activePanel == PlayerPanel.Danmaku -> adjustFocusedDanmakuSetting(1)
                   activePanel == PlayerPanel.UpVideos && focusedPanelIndex == UpFocusSort -> {
                     focusedPanelIndex = UpFocusFollow
@@ -1785,6 +2306,14 @@ fun PlayerScreen(
             clockText = clockText,
             showMiniProgressBar = showMiniProgressBar,
             tripleActions = tripleActions,
+            autoPlayLabel = when (autoPlayMode) {
+              PlaybackAutoPlayMode.Smart -> "智能连播"
+              PlaybackAutoPlayMode.ListLoop -> "列表循环"
+              PlaybackAutoPlayMode.SingleLoop -> "单集循环"
+              PlaybackAutoPlayMode.Stop -> "播完暂停"
+            },
+            qualityQuickLabel = state.info.qualitySummaryLabel,
+            completionCountdownSeconds = completionCountdownSeconds,
           )
         }
         PlayerSharedOverlay(
@@ -1883,6 +2412,17 @@ fun PlayerScreen(
         // vc151：三连菜单/结果提示画在所有浮层之后（最顶层 z 序）。
         // 菜单打开会暂停播放，而暂停图标在 PlayerSharedOverlay 里居中绘制；放在它之后才不会被盖住。
         PlayerTripleOverlay(tripleActions)
+        completionPrompt?.let { prompt ->
+          PlayerCompletionCountdownOverlay(
+            prompt = prompt,
+            primaryFocused = completionPromptFocusPrimary,
+            onCancel = ::cancelCompletionPromptByUser,
+            onPlayNow = ::activateCompletionPromptNow,
+            modifier = Modifier
+              .align(Alignment.BottomEnd)
+              .padding(end = 28.dp, bottom = 92.dp),
+          )
+        }
       }
     }
     if (showClock && playerState !is PlayerScreenState.Ready) {
@@ -1897,6 +2437,143 @@ fun PlayerScreen(
         )
     }
     }
+  }
+}
+
+private enum class PlayerCompletionKind {
+  NextEpisode,
+  NextVideo,
+  Replay,
+  Home,
+  LoopStart,
+}
+
+private data class PlayerCompletionPrompt(
+  val kind: PlayerCompletionKind = PlayerCompletionKind.NextVideo,
+  val title: String,
+  val request: PlaybackRequest? = null,
+  val clearMetadata: Boolean = false,
+  val exitHome: Boolean = false,
+  val replay: Boolean = false,
+  val secondsRemaining: Int = 0,
+)
+
+@Composable
+private fun PlayerCompletionCountdownOverlay(
+  prompt: PlayerCompletionPrompt,
+  primaryFocused: Boolean,
+  onCancel: () -> Unit,
+  onPlayNow: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val shape = RoundedCornerShape(20.dp)
+  val headerRes = when (prompt.kind) {
+    PlayerCompletionKind.NextEpisode -> R.string.player_completion_up_next_episode
+    PlayerCompletionKind.NextVideo -> R.string.player_completion_up_next_video
+    PlayerCompletionKind.Replay -> R.string.player_completion_replay_title
+    PlayerCompletionKind.Home -> R.string.player_completion_home_title
+    PlayerCompletionKind.LoopStart -> R.string.player_completion_loop_start_title
+  }
+  Column(
+    modifier = modifier
+      .width(400.dp)
+      .clip(shape)
+      .background(Color(0xF21A1A20))
+      .border(1.dp, Color(0x40FB7299), shape)
+      .padding(horizontal = 18.dp, vertical = 14.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        modifier = Modifier
+          .size(7.dp)
+          .clip(RoundedCornerShape(50))
+          .background(BiliColors.BiliPink),
+      )
+      Spacer(Modifier.width(8.dp))
+      Text(
+        text = stringResource(headerRes),
+        color = BiliColors.BiliPink,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
+      )
+      Spacer(Modifier.weight(1f))
+      if (!prompt.exitHome) {
+        Text(
+          text = stringResource(R.string.player_completion_countdown_wait, prompt.secondsRemaining),
+          color = BiliColors.TextSecondary,
+          fontSize = 13.sp,
+        )
+      }
+    }
+    Text(
+      text = prompt.title,
+      color = BiliColors.TextPrimary,
+      fontSize = 18.sp,
+      fontWeight = FontWeight.Bold,
+      maxLines = 2,
+      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      CompletionActionButton(
+        text = stringResource(R.string.player_completion_cancel),
+        primary = false,
+        focused = !primaryFocused,
+        onClick = onCancel,
+      )
+      Spacer(Modifier.width(10.dp))
+      CompletionActionButton(
+        text = stringResource(R.string.player_completion_auto_play),
+        primary = true,
+        focused = primaryFocused,
+        onClick = onPlayNow,
+      )
+    }
+  }
+}
+
+@Composable
+private fun CompletionActionButton(
+  text: String,
+  primary: Boolean,
+  focused: Boolean,
+  onClick: () -> Unit,
+) {
+  val shape = RoundedCornerShape(BiliRadius.Pill)
+  val background = when {
+    primary -> BiliColors.BiliPink
+    focused -> Color(0x33FFFFFF)
+    else -> Color(0x14FFFFFF)
+  }
+  val borderColor = when {
+    focused && primary -> BiliColors.TextPrimary
+    focused -> BiliColors.BiliPink
+    primary -> Color(0x66FFFFFF)
+    else -> Color(0x26FFFFFF)
+  }
+  val textColor = if (primary || focused) BiliColors.TextPrimary else BiliColors.TextSecondary
+  Box(
+    modifier = Modifier
+      .clip(shape)
+      .background(background)
+      .border(if (focused) 2.dp else 1.dp, borderColor, shape)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 18.dp, vertical = 8.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = text,
+      color = textColor,
+      fontSize = 14.sp,
+      fontWeight = FontWeight.Bold,
+    )
   }
 }
 
@@ -1983,20 +2660,34 @@ internal fun buildDashMediaItem(info: PlaybackInfo): MediaItem {
 }
 
 private fun buildDashManifest(info: PlaybackInfo): String {
-  val videoRepresentations = info.videoTracks.joinToString(separator = "\n") { track ->
+  // 2026-12-27：MPD 只放「实际选中的那一条」视频轨和音轨。
+  // 旧实现把同画质的 H.264/H.265/AV1 全塞进一个 AdaptationSet、把 AAC/杜比/FLAC 混在
+  // 同一个 mimeType=audio/mp4 的 AdaptationSet：ExoPlayer 会按带宽自行挑，可能绕过我们的
+  // 最高音质/首选编码，跨 codecs 混装也不符合 DASH 规范。
+  val videoTrack = info.selectedVideoTrack
+  val audioTrack = info.selectedAudioTrack
+  val videoRepresentations = listOfNotNull(videoTrack).joinToString(separator = "\n") { track ->
     track.toRepresentation(adaptationSetId = "0", contentType = "video")
   }
-  val audioRepresentations = info.audioTracks.joinToString(separator = "\n") { track ->
+  val audioRepresentations = listOfNotNull(audioTrack).joinToString(separator = "\n") { track ->
     track.toRepresentation(adaptationSetId = "1", contentType = "audio")
   }
   val durationSeconds = (info.durationMs / 1000L).coerceAtLeast(1L)
+  val videoMimeType = videoTrack?.mimeType.orEmpty().ifBlank { "video/mp4" }
+  val audioMimeType = audioTrack?.mimeType.orEmpty().ifBlank { "audio/mp4" }
+  val audioSamplingRate = audioTrack?.audioSampleRate ?: 0
+  val audioSamplingRateAttr = if (audioSamplingRate > 0) """ audioSamplingRate="$audioSamplingRate"""" else ""
+  val audioChannelConfiguration = audioTrack?.audioChannelCount?.takeIf { channels -> channels > 0 }?.let { channels ->
+    """<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="$channels" />"""
+  }.orEmpty()
   return """
     <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT${durationSeconds}S" minBufferTime="PT1.5S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
       <Period duration="PT${durationSeconds}S">
-        <AdaptationSet id="0" contentType="video" mimeType="${info.videoTracks.firstOrNull()?.mimeType.orEmpty().ifBlank { "video/mp4" }}" segmentAlignment="true">
+        <AdaptationSet id="0" contentType="video" mimeType="$videoMimeType" segmentAlignment="true">
           $videoRepresentations
         </AdaptationSet>
-        <AdaptationSet id="1" contentType="audio" mimeType="${info.audioTracks.firstOrNull()?.mimeType.orEmpty().ifBlank { "audio/mp4" }}" segmentAlignment="true">
+        <AdaptationSet id="1" contentType="audio" mimeType="$audioMimeType" segmentAlignment="true"$audioSamplingRateAttr>
+          $audioChannelConfiguration
           $audioRepresentations
         </AdaptationSet>
       </Period>
@@ -2013,8 +2704,18 @@ private fun PlaybackTrack.toRepresentation(adaptationSetId: String, contentType:
   } else {
     ""
   }
+  val frameRateAttr = if (contentType == "video" && frameRate > 0.0) {
+    String.format(Locale.US, " frameRate=\"%.3f\"", frameRate)
+  } else {
+    ""
+  }
+  val sampleRateAttr = if (contentType == "audio" && audioSampleRate > 0) {
+    """ audioSamplingRate="$audioSampleRate""""
+  } else {
+    ""
+  }
   return """
-    <Representation id="${adaptationSetId}_$id" bandwidth="$bandwidth" codecs="${codecs.escapeXml()}"$dimensions>
+    <Representation id="${adaptationSetId}_$id" bandwidth="$bandwidth" codecs="${codecs.escapeXml()}"$dimensions$frameRateAttr$sampleRateAttr>
       <BaseURL>$escapedUrl</BaseURL>
       <SegmentBase indexRange="${segmentBase.indexRange.escapeXml()}">
         <Initialization range="${segmentBase.initializationRange.escapeXml()}" />
@@ -2047,6 +2748,7 @@ private fun VideoSummary.toPlaybackRequest(): PlaybackRequest {
     pubdate = pubdate,
     historyPage = historyPage,
     advanceToNextHistoryEpisode = advanceToNextEpisode,
+    pgcEpId = pgcEpId,
   )
 }
 
@@ -2493,6 +3195,10 @@ private enum class PlayerTouchDragMode {
 }
 
 private const val SeekStepMs = 10_000L
+
+/** 拖动加速诊断日志（只在每次播放的头几条打）。 */
+private const val SeekLogTag = "BiliTVNative:Seek"
+private const val SeekLogLimit = 40
 private const val SpeedMatchTolerance = 0.001f
 private const val TouchSeekRangeMs = 90_000L
 private const val TouchSpeedBoostRate = 2.0f
@@ -2511,3 +3217,8 @@ private const val AirJumpCompletionToastSuppressMs = 1_500L
 private const val AirJumpRewindResetThresholdMs = 2_000L
 private const val AirJumpRewindResetLeadMs = 1_000L
 private const val PlayerDanmakuLogTag = "BiliTVNative:Danmaku"
+private const val PlayerCompletionLogTag = "BiliTVNative:Completion"
+private const val PreEndPromptPollMs = 200L
+
+/** 无下一集时，提前这么多毫秒预取相关推荐，保证片尾前 5 秒弹卡时目标已就绪。 */
+private const val RelatedPreloadBufferMs = 5_000L

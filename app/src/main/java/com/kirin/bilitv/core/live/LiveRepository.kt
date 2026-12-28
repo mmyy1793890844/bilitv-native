@@ -359,8 +359,9 @@ class LiveRepository(
   }
 
   /** 弹幕长连接参数：getDanmuInfo 不签名会 -352，这里统一走 WBI 签名。 */
-  suspend fun getDanmuInfo(roomId: Long): LiveDanmuInfo {
-    val sessData = sessionStore.sessData.first()
+  suspend fun getDanmuInfo(roomId: Long, anonymous: Boolean = false): LiveDanmuInfo {
+    // anonymous=true 用于「拿不到登录 mid 时整条走游客链路」：token 必须与取 token 时的身份一致。
+    val sessData = if (anonymous) null else sessionStore.sessData.first()
     val keys = wbiKeyRepository.ensureKeys(sessData)
     val params = mutableMapOf(
       "id" to roomId.toString(),

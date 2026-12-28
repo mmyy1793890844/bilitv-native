@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 
 internal class PlayerOverlayFocusStateHolder {
   val progressFocusedState = mutableStateOf(false)
-  // UIUX-01：默认焦点落在「中部主操作」播放/暂停，左右各一键即可到点赞或设置。
+  // UIUX-02：默认焦点落在控件行首项「播放/暂停」，向右依次是点赞、弹幕、内容入口、设置。
   val focusedControlState = mutableStateOf(PlayerControl.PlayPause)
   val focusedPanelIndexState = mutableIntStateOf(0)
 
@@ -24,7 +24,7 @@ internal class PlayerOverlayFocusStateHolder {
   }
 
   fun moveFocusedControl(delta: Int) {
-    val controls = PlayerControl.entries
+    val controls = PlayerControl.TvControls
     val next = (controls.indexOf(focusedControlState.value) + delta).coerceIn(0, controls.lastIndex)
     focusedControlState.value = controls[next]
     clearProgressFocus()

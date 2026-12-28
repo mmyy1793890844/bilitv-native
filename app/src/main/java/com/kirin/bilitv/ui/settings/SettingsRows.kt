@@ -28,6 +28,7 @@ import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.settings.AppVisualPerformanceMode
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.core.settings.HomeThemeVariant
+import com.kirin.bilitv.core.settings.PlaybackAutoPlayMode
 import com.kirin.bilitv.ui.focus.BiliFocusableSurface
 import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
@@ -257,4 +258,19 @@ internal fun FeaturedCompletionBehavior.completionBehaviorLabel(): String {
     FeaturedCompletionBehavior.AutoNext -> stringResource(R.string.settings_featured_completion_auto_next)
     FeaturedCompletionBehavior.Manual -> stringResource(R.string.settings_featured_completion_manual)
   }
+}
+
+@Composable
+internal fun PlaybackAutoPlayMode.autoPlayModeLabel(): String {
+  return when (this) {
+    PlaybackAutoPlayMode.Smart -> stringResource(R.string.settings_autoplay_mode_smart)
+    PlaybackAutoPlayMode.ListLoop -> stringResource(R.string.settings_autoplay_mode_list_loop)
+    PlaybackAutoPlayMode.SingleLoop -> stringResource(R.string.settings_autoplay_mode_single_loop)
+    PlaybackAutoPlayMode.Stop -> stringResource(R.string.settings_autoplay_mode_stop)
+  }
+}
+
+@Composable
+internal fun completionCountdownLabel(seconds: Int): String {
+  return stringResource(R.string.settings_autoplay_countdown_value, seconds)
 }

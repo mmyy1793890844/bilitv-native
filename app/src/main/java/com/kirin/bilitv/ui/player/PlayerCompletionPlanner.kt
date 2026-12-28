@@ -3,6 +3,7 @@ package com.kirin.bilitv.ui.player
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.player.PlaybackRequest
 import com.kirin.bilitv.core.player.PlaybackVideoMetadata
+import com.kirin.bilitv.core.player.withPlaybackEpisode
 
 internal data class PlayerNextEpisodeCompletion(
   val request: PlaybackRequest,
@@ -13,18 +14,18 @@ internal fun PlaybackRequest.nextEpisodeCompletion(
   metadata: PlaybackVideoMetadata?,
   selectedQualityId: Int?,
 ): PlayerNextEpisodeCompletion? {
+  // 电影多版本（原版/中文）是同一部片的两个配音版本，播完原版不能自动跳去中文。
+  if (metadata?.pgcMultiVersion == true) return null
   val pages = metadata?.pages.orEmpty()
   val currentIndex = pages.indexOfFirst { episode ->
-    episode.cid == cid || (historyPage > 0 && episode.page == historyPage)
+    (pgcEpId > 0L && episode.pgcEpId == pgcEpId) || episode.cid == cid ||
+      (historyPage > 0 && episode.page == historyPage)
   }
   val nextEpisode = pages.getOrNull(currentIndex + 1) ?: return null
-  val nextRequest = copy(
-    cid = nextEpisode.cid,
-    startPositionMs = 0L,
-    preferredQualityId = selectedQualityId,
-    forceStartPosition = true,
-    historyPage = nextEpisode.page,
-    advanceToNextHistoryEpisode = false,
+  val nextRequest = withPlaybackEpisode(
+    episode = nextEpisode,
+    metadata = metadata,
+    selectedQualityId = selectedQualityId,
   )
   return PlayerNextEpisodeCompletion(
     request = nextRequest,

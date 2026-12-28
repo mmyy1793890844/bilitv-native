@@ -72,6 +72,10 @@ internal class HomeVideoRepository(
 
     val params = mutableMapOf(
       "fresh_idx" to idx.toString(),
+      // fresh_idx_1h：服务端按「一小时内第几次刷新」做跨批次去重，不传会反复召回同一批。
+      "fresh_idx_1h" to idx.toString(),
+      "brush" to idx.toString(),
+      "homepage_ver" to "1",
       "fresh_type" to "4",
       "ps" to "20",
     )

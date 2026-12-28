@@ -71,7 +71,9 @@ internal class UserFeedRepository(
     val videos = list
       .mapNotNull { it.asObjectOrNull() }
       .map(VideoSummaryMappers::fromHistory)
-      .filter { it.bvid.isNotBlank() || it.isLive }
+      // 2026-11-28：影视（电影/番剧）历史条目没有 bvid，只有 PGC oid，
+      // 老过滤条件会把它们整条丢掉，导致「历史里看不到电影」。
+      .filter { it.bvid.isNotBlank() || it.isLive || it.needsPgcResolve }
 
     val cursor = data.obj("cursor")
     return HistoryFeedPage(

@@ -23,13 +23,82 @@ internal data class PgcSeasonCard(
   val link: String,
 )
 
-/** 季详情 episodes[] 里的第一集（bvid + cid 交给现有 PlayerScreen）。 */
+/** 季详情 episodes[] 里的一个可播条目：番剧为各集，电影多为「原版 / 中文」等不同版本。 */
 internal data class PgcEpisode(
   val epId: Long,
   val bvid: String,
   val cid: Long,
   val title: String,
+  val longTitle: String = "",
+  val durationSeconds: Int = 0,
+) {
+  /** 集数面板展示文案：番剧显示「1 大师出手」，电影版本只显示「原版 / 中文」。 */
+  val displayTitle: String
+    get() = if (longTitle.isNotBlank() && longTitle != title) {
+      "$title $longTitle"
+    } else {
+      title
+    }
+}
+
+/** 季详情的完整 episodes[]（含季类型与季标题）。 */
+internal data class PgcSeasonDetail(
+  val seasonId: Long,
+  val seasonType: Int,
+  val title: String,
+  val episodes: List<PgcEpisode>,
+) {
+  /**
+   * 是否是多版本影片：电影（season_type=2）的多条 episode 是语言/配音版本；
+   * 其它类型只有标题全部像版本标签（原版/中文/粤语…）时才按版本处理，避免把番剧各集当版本。
+   */
+  val hasMultipleVersions: Boolean
+    get() {
+      if (episodes.size <= 1) return false
+      if (seasonType == PgcSeasonTypeMovie) return true
+      return episodes.all { episode -> episode.title.looksLikeVersionTitle() }
+    }
+}
+
+/** 2026-12-27：把选中的 PGC 版本/集套回原来的视频卡片，供现有播放链路使用。 */
+internal fun VideoSummary.withPgcEpisode(
+  season: PgcSeasonDetail,
+  episode: PgcEpisode,
+): VideoSummary {
+  val baseTitle = title.ifBlank { season.title }
+  val versionLabel = episode.title.trim()
+  val displayTitle = if (
+    season.hasMultipleVersions &&
+    versionLabel.isNotEmpty() &&
+    !baseTitle.contains(versionLabel)
+  ) {
+    "$baseTitle · $versionLabel"
+  } else {
+    baseTitle
+  }
+  return copy(
+    bvid = episode.bvid,
+    cid = episode.cid,
+    title = displayTitle,
+    pgcSeasonId = season.seasonId,
+    pgcEpId = episode.epId,
+  )
+}
+
+private const val PgcSeasonTypeMovie = 2
+
+private val VersionTitleKeywords = listOf(
+  "原版", "原声", "中文", "国语", "粤语", "粤配", "港配", "台配", "中配", "英配",
+  "英语", "英文", "日语", "日配", "日文", "韩语", "韩配", "韩文", "普通话", "方言",
+  "导剪", "导演剪辑", "加长", "未删减", "无删减", "重映", "修复", "中字", "双语",
+  "配音", "正片",
 )
+
+private fun String.looksLikeVersionTitle(): Boolean {
+  val trimmed = trim()
+  if (trimmed.isEmpty() || trimmed.length > 12) return false
+  return VersionTitleKeywords.any { keyword -> trimmed.contains(keyword) }
+}
 
 /** 漫剧行：PGC 媒体搜索（search_type=media_bangumi），保留 code/message/keyword 便于排障与报告核对。 */
 internal data class PgcSearchResult(

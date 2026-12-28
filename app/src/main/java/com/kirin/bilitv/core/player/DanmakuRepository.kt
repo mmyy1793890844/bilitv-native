@@ -136,6 +136,12 @@ internal class DanmakuRepository(
   }
 
   private companion object {
-    const val MaxDanmakuEntries = 5000
+    /**
+     * 解析上限。此前是 5000：B 站 XML 弹幕池按时间升序返回，截断在 5000 条等于只保留**开头那段**，
+     * 热门视频（几万条）播到中后段就彻底没有弹幕——这就是「一开始有弹幕、播一会儿就没了」的根因。
+     * 现在放到 6 万条（覆盖绝大多数稿件；单条 DanmakuEntry 只有几十字节，6 万条约几 MB）。
+     * 渲染侧不再一次性全量投喂，按时间窗分段 append，见 PlayerDanmakuLayer。
+     */
+    const val MaxDanmakuEntries = 60_000
   }
 }

@@ -6,15 +6,19 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -74,6 +78,7 @@ import com.kirin.bilitv.core.player.DanmakuSettingsStore
 import com.kirin.bilitv.core.model.VideoSummary
 import com.kirin.bilitv.core.model.isWatchCompleted
 import com.kirin.bilitv.core.model.shouldAdvanceToNextHistoryEpisode
+import com.kirin.bilitv.core.pgc.withPgcEpisode
 import com.kirin.bilitv.core.live.LiveDefaults
 import com.kirin.bilitv.core.live.LiveRepository
 import com.kirin.bilitv.core.settings.AppPerformancePolicy
@@ -83,6 +88,7 @@ import com.kirin.bilitv.core.settings.AppSettingsStore
 import com.kirin.bilitv.core.settings.DeviceCapabilityProfile
 import com.kirin.bilitv.core.settings.supportsLiquidGlassCards
 import com.kirin.bilitv.core.social.VideoInteractionRepository
+import com.kirin.bilitv.core.storage.FeaturedInterestStore
 import com.kirin.bilitv.core.storage.SearchHistoryStore
 import com.kirin.bilitv.core.storage.SessionStore
 import com.kirin.bilitv.core.storage.UserSession
@@ -96,8 +102,11 @@ import com.kirin.bilitv.ui.history.HistoryBoardScreen
 import com.kirin.bilitv.ui.featured.FeaturedFocusState
 import com.kirin.bilitv.ui.featured.FeaturedBackInterceptor
 import com.kirin.bilitv.ui.featured.FeaturedScreen
+import com.kirin.bilitv.ui.featured.V3FeaturedScreen
 import com.kirin.bilitv.ui.featured.FeaturedViewModel
 import com.kirin.bilitv.ui.home.PgcHomeViewModel
+import com.kirin.bilitv.ui.home.PgcVersionPickerDialog
+import com.kirin.bilitv.ui.home.PgcVersionPickerState
 import com.kirin.bilitv.ui.home.RecommendFocusState
 import com.kirin.bilitv.ui.home.RecommendScreen
 import com.kirin.bilitv.ui.home.RecommendViewModel
@@ -117,8 +126,9 @@ import com.kirin.bilitv.ui.search.SearchScreen
 import com.kirin.bilitv.ui.search.SearchViewModel
 import com.kirin.bilitv.ui.settings.AppUpdateController
 import com.kirin.bilitv.ui.settings.AppUpdateDialog
+import com.kirin.bilitv.ui.settings.AppUpdateStage
 import com.kirin.bilitv.ui.settings.LocalBiliPerformancePolicy
-import com.kirin.bilitv.ui.settings.SettingsScreen
+import com.kirin.bilitv.ui.settings.V3SettingsScreen
 import com.kirin.bilitv.ui.theme.BiliColors
 import com.kirin.bilitv.ui.theme.BiliFocus
 import com.kirin.bilitv.ui.theme.BiliMotion
@@ -206,14 +216,23 @@ fun BiliTvApp(
   )
   val featuredViewModel: FeaturedViewModel = viewModel(
     factory = remember(videoRepository) {
-      FeaturedViewModel.factory(videoRepository)
+      FeaturedViewModel.factory(
+        videoRepository = videoRepository,
+        // 精选流本地重排用的口味档案（纯本地、可丢可重建）。
+        interestStore = FeaturedInterestStore(context.applicationContext),
+      )
     },
   )
+  // vc146：动漫/影视 PGC 模块（索引 3/4 行 + 详情取第 1 集）。
+  val pgcRepository = remember(context) {
+    (context.applicationContext as BiliTvApplication).appContainer.pgcRepository
+  }
   val searchViewModel: SearchViewModel = viewModel(
-    factory = remember(videoRepository, searchHistoryStore) {
+    factory = remember(videoRepository, searchHistoryStore, pgcRepository) {
       SearchViewModel.factory(
         videoRepository = videoRepository,
         searchHistoryStore = searchHistoryStore,
+        pgcRepository = pgcRepository,
       )
     },
   )
@@ -242,9 +261,6 @@ fun BiliTvApp(
     },
   )
   // vc146：动漫/影视 PGC 模块（索引 3/4 行 + 详情取第 1 集）。
-  val pgcRepository = remember(context) {
-    (context.applicationContext as BiliTvApplication).appContainer.pgcRepository
-  }
   val pgcHomeViewModel: PgcHomeViewModel = viewModel(
     factory = remember(pgcRepository) {
       PgcHomeViewModel.factory(pgcRepository)
@@ -290,9 +306,24 @@ fun BiliTvApp(
   val featuredBackInterceptor = remember { FeaturedBackInterceptor() }
   // FIX-BACK-01：搜索页/PGC 分区/直播首页的页面级返回优先权（此前被壳层根预览吞掉）。
   val pageBackInterceptor = remember { PageBackInterceptor() }
+  // V3 账号抽屉：返回键 = 收起抽屉并回到「我的」侧栏入口。
+  RegisterPageBackHandler(
+    interceptor = pageBackInterceptor,
+    enabled = accountSelected,
+  ) {
+    navigationViewModel.selectDestination(selectedDestination)
+    coroutineScope.launch {
+      delay(120)
+      runCatching { shellFocusState.accountFocusRequester.requestFocus() }
+    }
+    true
+  }
   var lastNonSettingsDestination by remember { mutableStateOf(AppDestination.Recommend) }
   var appExitConfirmToast by remember { mutableStateOf<Toast?>(null) }
   var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+  // 2026-12-27：PGC 电影多版本选择（《头脑特工队》原版/中文等）。
+  var pgcVersionPicker by remember { mutableStateOf<PgcVersionPickerState?>(null) }
+  var pgcResolveInFlight by remember { mutableStateOf(false) }
 
   // BT-UPDATE-01：内建更新只在设置页里按需触发，不进入首页冷启路径。
   val appUpdateController = remember { AppUpdateController(localizedContext) }
@@ -468,6 +499,8 @@ fun BiliTvApp(
       historyPage = historyPage,
       advanceToNextHistoryEpisode = advanceToNextEpisode,
       singleBackExit = singleBackExit,
+      pgcEpId = pgcEpId,
+      pgcSeasonId = pgcSeasonId,
     )
   }
 
@@ -594,13 +627,10 @@ fun BiliTvApp(
       }
     }
 
-    fun startPlaybackFromCard(
+    fun beginPlayback(
       video: VideoSummary,
       forceStartPosition: Boolean = false,
     ) {
-      if (visiblePlaybackRequest != null || playbackSharedTransitionActive) {
-        return
-      }
       val request = video.toPlaybackRequest(forceStartPosition = forceStartPosition)
       val playbackFocusOrigin = when (selectedDestination) {
         AppDestination.Recommend -> PlaybackFocusOrigin(
@@ -662,6 +692,87 @@ fun BiliTvApp(
         playerContentVisible = true
         playbackSharedTransitionActive = false
       }
+    }
+
+    fun startPlaybackFromCard(
+      video: VideoSummary,
+      forceStartPosition: Boolean = false,
+    ) {
+      if (visiblePlaybackRequest != null || playbackSharedTransitionActive || pgcResolveInFlight) {
+        return
+      }
+      // 2026-11-28：搜索到的电影/番剧属于 PGC，条目本身没有 bvid，只有季/集引用。
+      // 先解析出正片的一集，再走原来的播放链路，避免「点了没反应」。
+      // 2026-12-27：历史里的电影可能带 bvid/cid 却没有可用 season/ep；同样先反查 PGC 季详情，
+      // 否则会拿 PGC 的 bvid 去 UGC 取流，直接报 `-404 啥都木有`。
+      if (video.needsPgcResolve || video.shouldResolvePgcByBvid) {
+        pgcResolveInFlight = true
+        coroutineScope.launch {
+          Log.i(
+            "BiliTV",
+            "pgc resolve start title=${video.title} season=${video.pgcSeasonId} ep=${video.pgcEpId} " +
+              "bvid=${video.bvid} cid=${video.cid} byBvid=${video.shouldResolvePgcByBvid}",
+          )
+          val detail = runCatching {
+            pgcRepository.getSeasonDetail(video.pgcSeasonId, video.pgcEpId)
+              ?: video.bvid
+                .takeIf { it.isNotBlank() }
+                ?.let { bvid -> pgcRepository.resolveSeasonByBvid(bvid) }
+          }.onFailure { error ->
+            Log.w(
+              "BiliTV",
+              "pgc resolve failed season=${video.pgcSeasonId} ep=${video.pgcEpId} " +
+                "bvid=${video.bvid} cid=${video.cid}",
+              error,
+            )
+          }.getOrNull()
+          pgcResolveInFlight = false
+          val episodes = detail?.episodes.orEmpty()
+          if (detail == null || episodes.isEmpty()) {
+            Log.w("BiliTV", "pgc resolve empty title=${video.title}")
+            if (video.needsPgcResolve) {
+              Toast.makeText(
+                localizedContext,
+                localizedContext.getString(R.string.pgc_open_failed),
+                Toast.LENGTH_SHORT,
+              ).show()
+            } else {
+              // 只是按账号/角标推断为 PGC 但反查失败时，仍尽量走原链路，避免误伤普通稿件。
+              beginPlayback(video, forceStartPosition)
+            }
+            return@launch
+          }
+          // 2026-12-27：电影一季下有多条 episode 是「原版 / 中文 / 粤配版」等版本，
+          // 不能固定播第一集；先让用户选版本，再走原播放链路。
+          if (detail.hasMultipleVersions) {
+            Log.i(
+              "BiliTV",
+              "pgc versions title=${detail.title} season=${detail.seasonId} " +
+                "eps=${episodes.joinToString { "${it.epId}:${it.title}" }}",
+            )
+            pgcVersionPicker = PgcVersionPickerState(
+              sourceVideo = video,
+              season = detail,
+              initialEpisodeId = video.pgcEpId,
+              initialCid = video.cid,
+              forceStartPosition = true,
+            )
+            return@launch
+          }
+          // 优先按 ep_id 精确匹配；历史里 oid 是 season_id 时按历史 cid 找回原来那一集，
+          // 都匹配不到才退回第一集。
+          val episode = episodes.firstOrNull { it.epId == video.pgcEpId }
+            ?: episodes.firstOrNull { video.cid > 0L && it.cid == video.cid }
+            ?: episodes.first()
+          Log.i("BiliTV", "pgc resolved title=${video.title} ep=${episode.epId} bvid=${episode.bvid} cid=${episode.cid}")
+          beginPlayback(
+            video.withPgcEpisode(detail, episode),
+            forceStartPosition = true,
+          )
+        }
+        return
+      }
+      beginPlayback(video, forceStartPosition)
     }
 
     // F7 S3：直播复用 S2 已验收的 LivePlayerActivity（显式 Intent，extra 与 am start 一致），
@@ -756,16 +867,17 @@ fun BiliTvApp(
       modifier = Modifier
         .fillMaxSize()
         .onPreviewKeyEvent { event ->
-          // vc146 Bug3：返回键只走内层 handleShellBack 一套逻辑（精选分层：退出播放→回主页→再按一次退出），
-          // 这里不再另起 3 连退计数，避免两套返回计数互相打架。
+          // 「我的」改成右侧滑出抽屉后，面板内按左键即可收起并回到侧栏「我的」。
           if (
             event.type == KeyEventType.KeyDown &&
             event.key == Key.DirectionLeft &&
-            selectedDestination == AppDestination.Settings
+            accountSelected
           ) {
-            // P0：设置页任意焦点位置按左键一次即回左侧栏，不再需要「右栏→列表→侧栏」两跳。
-            // vc144：这里必须吃掉这个左键（返回 true），否则默认焦点遍历会把焦点留在设置项。
-            requestSidebarFocus()
+            navigationViewModel.selectDestination(selectedDestination)
+            coroutineScope.launch {
+              delay(90)
+              runCatching { shellFocusState.accountFocusRequester.requestFocus() }
+            }
             true
           } else {
             false
@@ -801,6 +913,15 @@ fun BiliTvApp(
           return false
         }
         val now = SystemClock.elapsedRealtime()
+        // 「我的」右侧抽屉：返回键先收起抽屉，不触发退出确认。
+        if (accountSelected) {
+          navigationViewModel.selectDestination(selectedDestination)
+          coroutineScope.launch {
+            delay(90)
+            runCatching { shellFocusState.accountFocusRequester.requestFocus() }
+          }
+          return true
+        }
         // F5：精选页侧栏浮出态按返回 = 收起侧栏 + 焦点回视频，不进入退出应用二次确认。
         if (!accountSelected && selectedDestination == AppDestination.Featured && featuredSidebarRevealed) {
           dismissFeaturedSidebar()
@@ -827,7 +948,14 @@ fun BiliTvApp(
         }
         if (now - lastAppExitBackPressMs <= ExitConfirmWindowMs) {
           cancelAppExitConfirmToast()
-          context.findActivity()?.finish()
+          // FIX-EXIT-KILL（2026-11-24）：旧写法只调 finish()，Activity 结束但进程仍驻留后台，
+          // 主人看到的「退出后还有后台、有时会开两个 BiliTV」就是这么来的。
+          // 现在退出前先停掉所有播放器，再 finishAffinity + killProcess 彻底清掉进程。
+          runCatching { com.kirin.bilitv.core.app.AppBackgroundRelease.pauseForBackground() }
+          val activity = context.findActivity()
+          activity?.finishAffinity()
+          android.os.Process.killProcess(android.os.Process.myPid())
+          kotlin.system.exitProcess(0)
         } else {
           lastAppExitBackPressMs = now
           showAppExitConfirmToast()
@@ -842,10 +970,10 @@ fun BiliTvApp(
             // 根层先吃返回键：侧栏焦点在时系统/Compose 默认返回链路会被吞，这里直接兜住。
             .onPreviewKeyEvent { event ->
               if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
-                // UIUX-01：精选页覆盖层（设置面板/三连菜单）优先消费，只有它说「没开」才走壳层退页。
-                // FIX-BACK-01：其次问页面级返回（搜索回键盘 / PGC 回顶部栏 / 直播收键盘），
-                //             最后才是壳层退出确认。页面返回只在对应页面注册，不影响主页/精选。
-                if (featuredBackInterceptor.handler?.invoke() == true) {
+                // 「我的」抽屉打开时，返回键只收起抽屉，不穿透到搜索/播放页。
+                if (accountSelected) {
+                  handleShellBack()
+                } else if (featuredBackInterceptor.handler?.invoke() == true) {
                   true
                 } else if (pageBackInterceptor.dispatch()) {
                   true
@@ -876,7 +1004,11 @@ fun BiliTvApp(
         }
     BackHandler(enabled = activePlaybackRequest == null && !playbackSharedTransitionActive) {
           // FIX-BACK-01：手势/系统返回同样先问页面与精选覆盖层，保持与物理 BACK 一条语义。
-          val handled = featuredBackInterceptor.handler?.invoke() == true || pageBackInterceptor.dispatch()
+          val handled = if (accountSelected) {
+            false
+          } else {
+            featuredBackInterceptor.handler?.invoke() == true || pageBackInterceptor.dispatch()
+          }
           if (!handled) {
             handleShellBack()
           }
@@ -885,14 +1017,15 @@ fun BiliTvApp(
 	          selectedDestination = selectedDestination,
 	          accountSelected = accountSelected,
 	          userSession = userSession,
-	          autoConfirmOnFocus = autoConfirmOnFocus && !startupShellFocusPending,
+	          autoConfirmOnFocus = autoConfirmOnFocus && !startupShellFocusPending &&
+            selectedDestination != AppDestination.Search && !accountSelected,
 	          accountFocusRequester = shellFocusState.accountFocusRequester,
 	          navFocusRequesters = shellFocusState.navFocusRequesters,
-	          contentPaddingEnabled = accountSelected || selectedDestination != AppDestination.Search,
+	          // 所有页面共用同一套安全边距（含搜索页）；右上角时间由外壳统一绘制。
+	          contentPaddingEnabled = true,
 	          // F4：精选页整屏承载视频（无内容内边距），侧栏改为浮层并按需浮出。
-	          immersiveContent = !accountSelected && selectedDestination == AppDestination.Featured,
-	          sidebarVisible = !accountSelected &&
-	            (selectedDestination != AppDestination.Featured || featuredSidebarRevealed),
+	          immersiveContent = false,
+	          sidebarVisible = true,
 	          // F5：侧栏内任意按键都重置自动收起计时（不改 AppSidebar 内部）。
 	          onSidebarKeyEvent = ::noteFeaturedSidebarInteraction,
 	          onAccountSelected = {
@@ -903,7 +1036,8 @@ fun BiliTvApp(
 	          },
 	          shouldAutoConfirmDestination = {
 	            shouldAutoConfirmDestinationOnFocus(
-	              autoConfirmOnFocus = autoConfirmOnFocus,
+	              autoConfirmOnFocus = autoConfirmOnFocus &&
+	                selectedDestination != AppDestination.Search && !accountSelected,
 	              startupFocusPending = startupShellFocusPending,
 	            )
 	          },
@@ -911,12 +1045,7 @@ fun BiliTvApp(
 	            moveIntoDestination(destination)
 	          },
 	        ) {
-	            if (accountSelected) {
-	              AccountScreen(
-	                userSession = userSession,
-	                authRepository = authRepository,
-	              )
-            } else {
+	            Box(modifier = Modifier.fillMaxSize()) {
               when (selectedDestination) {
                 AppDestination.Recommend -> RecommendScreen(
                   viewModel = recommendViewModel,
@@ -942,29 +1071,15 @@ fun BiliTvApp(
                   pgcViewModel = pgcHomeViewModel,
                   onLiveRoomSelected = ::startLiveRoom,
                   backInterceptor = pageBackInterceptor,
+                  historyViewModel = historyFeedViewModel,
+                  isLoggedIn = userSession.isLoggedIn,
                 )
-                AppDestination.Featured -> FeaturedScreen(
+                AppDestination.Featured -> V3FeaturedScreen(
                   viewModel = featuredViewModel,
-                  focusState = featuredFocusState,
-                  firstItemFocusRequester = shellFocusState.featuredFocusRequester,
                   manualRefreshKey = featuredManualRefreshKey,
-                  restoreFocusRequestKey = shellFocusState.restoreFocusRequestKeyFor(AppDestination.Featured),
-                  onRestoreFocusHandled = { key ->
-                    shellFocusState.clearFocusRestoreRequest(AppDestination.Featured, key)
-                  },
-                  playbackRepository = playbackRepository,
-                  interactionRepository = videoInteractionRepository,
-                  playbackHttpClient = playbackHttpClient,
-                  codecPreference = effectivePlaybackCodecPreference,
-                  qualityPreference = settings.playbackQualityPreference,
-                  completionBehavior = settings.featuredCompletionBehavior,
-                  danmakuSettingsStore = danmakuSettingsStore,
+                  firstItemFocusRequester = shellFocusState.featuredFocusRequester,
                   onMoveLeftToNav = ::requestSidebarFocus,
-                  sidebarRevealed = featuredSidebarRevealed,
-                  onCollapseSidebar = ::dismissFeaturedSidebar,
-                  contentFocusRequestKey = featuredContentFocusKey,
-                  stopPlaybackKey = featuredStopPlaybackKey,
-                  backInterceptor = featuredBackInterceptor,
+                  onOpenVideo = { video -> startPlaybackFromCard(video) },
                 )
                 AppDestination.Search -> SearchScreen(
                   viewModel = searchViewModel,
@@ -977,6 +1092,27 @@ fun BiliTvApp(
                   onMoveLeftToNav = ::requestSidebarFocus,
                   onVideoSelected = { video ->
                     startPlaybackFromCard(video)
+                  },
+                  onPgcSeasonSelected = { card ->
+                    startPlaybackFromCard(
+                      VideoSummary(
+                        bvid = "",
+                        title = card.title,
+                        pic = card.cover,
+                        ownerName = "",
+                        ownerFace = "",
+                        ownerMid = 0L,
+                        view = 0,
+                        danmaku = 0,
+                        duration = 0,
+                        pubdate = 0L,
+                        badge = "影视",
+                        cid = 0L,
+                        singleBackExit = true,
+                        pgcSeasonId = card.seasonId,
+                        pgcEpId = card.epId,
+                      ),
+                    )
                   },
                   backInterceptor = pageBackInterceptor,
                 )
@@ -1013,7 +1149,7 @@ fun BiliTvApp(
                     startPlaybackFromCard(video)
                   },
                 )
-                AppDestination.Settings -> SettingsScreen(
+                AppDestination.Settings -> V3SettingsScreen(
                   settings = settings,
                   cacheSizeText = cacheSizeBytes?.let(::formatCacheSize) ?: stringResource(R.string.settings_clear_cache_calculating),
                   codecCapabilityProbe = codecCapabilityProbe,
@@ -1081,14 +1217,14 @@ fun BiliTvApp(
                       appSettingsStore.setConfirmPlaybackExit(enabled)
                     }
                   },
-                  onAutoPlayNextEpisodeChange = { enabled ->
+                  onPlaybackAutoPlayModeChange = { mode ->
                     coroutineScope.launch {
-                      appSettingsStore.setAutoPlayNextEpisode(enabled)
+                      appSettingsStore.setPlaybackAutoPlayMode(mode)
                     }
                   },
-                  onAutoPlayRelatedVideoChange = { enabled ->
+                  onCompletionCountdownSecondsChange = { seconds ->
                     coroutineScope.launch {
-                      appSettingsStore.setAutoPlayRelatedVideo(enabled)
+                      appSettingsStore.setCompletionCountdownSeconds(seconds)
                     }
                   },
                   onAutoReturnHomeOnCompletionChange = { enabled ->
@@ -1121,20 +1257,59 @@ fun BiliTvApp(
                       appSettingsStore.setHomeSectionEnabled(section, enabled)
                     }
 	                  },
-                  onCheckUpdate = { updateDialogVisible = true },
+                  onCheckUpdate = {
+                    updateDialogVisible = true
+                    // FIX-UPDATE-STALE：打开面板时若沿用上一次的检查结果，会出现「刚发了新版
+                    // 却显示已是最新」，得再点一次才刷新。这里打开即重查；已下载待安装（Ready）
+                    // 的情况不重查，免得把准备好的包再下一遍。
+                    if (appUpdateController.stage != AppUpdateStage.Ready) {
+                      appUpdateController.check(coroutineScope)
+                    }
+                  },
                   updateRowValue = stringResource(
                     R.string.settings_update_row_value,
                     appUpdateController.rowValueVersion,
                   ),
-	                )
-	              }
-	            }
-	        }
-	        if (updateDialogVisible) {
+                )
+              }
+              AnimatedVisibility(
+                visible = accountSelected,
+                enter = slideInHorizontally(animationSpec = tween(220)) { it } + fadeIn(animationSpec = tween(160)),
+                exit = slideOutHorizontally(animationSpec = tween(180)) { it } + fadeOut(animationSpec = tween(140)),
+              ) {
+                AccountScreen(
+                  userSession = userSession,
+                  authRepository = authRepository,
+                  onClose = {
+                    navigationViewModel.selectDestination(selectedDestination)
+                    coroutineScope.launch {
+                      delay(120)
+                      runCatching { shellFocusState.accountFocusRequester.requestFocus() }
+                    }
+                  },
+                )
+              }
+            }
+        }
+        if (updateDialogVisible) {
           // 独立窗口渲染，焦点与返回键都收在更新面板内，不会穿透到设置列表。
           AppUpdateDialog(
             controller = appUpdateController,
             onDismiss = { updateDialogVisible = false },
+          )
+        }
+        pgcVersionPicker?.let { picker ->
+          // 2026-12-27：电影多版本选择（原版/中文等），选完直接沿用原播放入口。
+          PgcVersionPickerDialog(
+            state = picker,
+            onDismiss = { pgcVersionPicker = null },
+            onSelect = { episode ->
+              pgcVersionPicker = null
+              beginPlayback(
+                picker.sourceVideo.withPgcEpisode(picker.season, episode),
+                forceStartPosition = picker.forceStartPosition,
+              )
+            },
           )
         }
         if (playbackSharedTransitionActive) {
@@ -1170,8 +1345,8 @@ fun BiliTvApp(
               airJumpAssistantEnabled = settings.airJumpAssistantEnabled,
               confirmPlaybackExit = settings.confirmPlaybackExit &&
                 !displayedPlaybackRequest.singleBackExit,
-              autoPlayNextEpisode = settings.autoPlayNextEpisode,
-              autoPlayRelatedVideo = settings.autoPlayRelatedVideo,
+              autoPlayMode = settings.playbackAutoPlayMode,
+              completionCountdownSeconds = settings.completionCountdownSeconds,
               autoReturnHomeOnCompletion = settings.autoReturnHomeOnCompletion,
               showClock = settings.showClock,
               showMiniProgressBar = settings.showMiniProgressBar,

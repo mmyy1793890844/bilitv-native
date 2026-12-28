@@ -61,6 +61,7 @@ internal class AirJumpRepository(
   }
 
   private companion object {
-    val AirJumpCategories = listOf("sponsor", "intro", "outro", "interaction", "selfpromo")
+    // 只跳过广告/赞助片段；不再自动跳过片头、片尾与互动段，避免把正片内容跳掉。
+    val AirJumpCategories = listOf("sponsor", "selfpromo")
   }
 }

@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,6 +54,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -65,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import coil.compose.AsyncImage
@@ -93,6 +97,7 @@ import com.kirin.bilitv.ui.theme.BiliRadius
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
+import com.kirin.bilitv.ui.theme.V3Colors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -101,20 +106,29 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * UIUX-01：两界面唯一的一套播放控件语义，顺序固定为
- * 左「点赞」→ 中「播放/暂停、画质、弹幕、倍速」→ 右「设置」。
- * 选集 / UP主 / 更多视频是普通播放的场景特权，收进设置面板，不再影响控件行的项数与顺序。
+ * UIUX-02：两界面唯一的一套播放控件语义，顺序固定为
+ * 左「播放/暂停」→「点赞（短按点赞 / 长按三连）」→「弹幕开关」→「内容入口（选集 / UP主视频）」→ 右「设置」。
+ * 画质、倍速从控件行移除，仍在设置面板里调；内容入口是选集与 UP 主视频两行，复用原有数据，不新增数据源。
  */
 internal enum class PlayerControl {
-  Like,
   PlayPause,
-  Quality,
+  Like,
   Danmaku,
-  Speed,
+  Content,
   Settings,
+  /** V3：TV 播放器新增「下一部」主控件，便于手动跳过当前内容。 */
+  Next,
+  ;
+
+  companion object {
+    /** 精选页/旧版保持五项语义，不改变已验收的换一批布局。 */
+    val LegacyControls = listOf(PlayPause, Like, Danmaku, Content, Settings)
+    /** TV 播放器六项：播放 / 点赞 / 弹幕 / 版本·选集 / 播放设置 / 下一部。 */
+    val TvControls = listOf(PlayPause, Like, Danmaku, Content, Settings, Next)
+  }
 }
 
-/** 设置面板一级列表的条目。精选只有前三条（播放设置），普通播放再追加三条内容入口。 */
+/** 设置面板一级列表的条目；设置入口只保留前三条播放设置，内容入口单独走 PlayerPanel.Content。 */
 internal enum class PlayerMainRow(
   @param:DrawableRes val iconRes: Int,
   @param:StringRes val titleRes: Int,
@@ -130,12 +144,16 @@ internal enum class PlayerMainRow(
   companion object {
     val SettingsOnly = listOf(Quality, Danmaku, Speed)
     val Full = listOf(Quality, Danmaku, Speed, Episodes, UpVideos, RelatedVideos)
+    /** UIUX-02：内容入口面板只放「选集 + UP主视频」，与设置面板分开。 */
+    val Content = listOf(Episodes, UpVideos)
   }
 }
 
 internal enum class PlayerPanel {
   None,
   Main,
+  /** UIUX-02：内容入口，绘制与 Main 同源，但只显示「选集 / UP主视频」，由调用方传 Content rows。 */
+  Content,
   Quality,
   Danmaku,
   Speed,
@@ -175,6 +193,9 @@ internal fun BoxScope.PlayerTvChrome(
   clockText: String,
   showMiniProgressBar: Boolean,
   tripleActions: PlayerTripleActions,
+  autoPlayLabel: String = "智能连播",
+  qualityQuickLabel: String = "最高",
+  completionCountdownSeconds: Int = 5,
 ) {
   // UIUX-01：控件层淡入淡出与精选同一条 OverlayMs 曲线，亮起/收起不再「瞬切」。
   AnimatedVisibility(
@@ -213,6 +234,9 @@ internal fun BoxScope.PlayerTvChrome(
       onlineCountText = onlineCountText,
       currentCodecText = currentCodecText,
       tripleActions = tripleActions,
+      autoPlayLabel = autoPlayLabel,
+      qualityQuickLabel = qualityQuickLabel,
+      completionCountdownSeconds = completionCountdownSeconds,
     )
   }
   if (!controlsVisible) {
@@ -331,6 +355,19 @@ internal fun BoxScope.PlayerSharedOverlay(
         currentCodecText = currentCodecText,
         playbackSpeed = playbackSpeed,
         danmakuSettings = danmakuSettings,
+        mainRows = PlayerMainRow.SettingsOnly,
+        onRowClick = onSettingsRowClick,
+        onRowAdjust = onSettingsRowAdjust,
+        modifier = Modifier.align(Alignment.CenterEnd),
+      )
+      PlayerPanel.Content -> PlayerSettingsPanel(
+        activePanel = activePanel,
+        focusedIndex = focusedPanelIndex,
+        info = info,
+        currentCodecText = currentCodecText,
+        playbackSpeed = playbackSpeed,
+        danmakuSettings = danmakuSettings,
+        mainRows = PlayerMainRow.Content,
         onRowClick = onSettingsRowClick,
         onRowAdjust = onSettingsRowAdjust,
         modifier = Modifier.align(Alignment.CenterEnd),
@@ -790,24 +827,14 @@ private fun PauseIndicatorOverlay(modifier: Modifier = Modifier) {
     contentAlignment = Alignment.Center,
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
-      val barWidth = size.width * 0.16f
-      val barHeight = size.height * 0.48f
-      val gap = size.width * 0.14f
-      val left = (size.width - barWidth * 2f - gap) / 2f
-      val top = (size.height - barHeight) / 2f
-      val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
-      drawRoundRect(
-        color = BiliColors.TextPrimary,
-        topLeft = Offset(left, top),
-        size = Size(barWidth, barHeight),
-        cornerRadius = radius,
-      )
-      drawRoundRect(
-        color = BiliColors.TextPrimary,
-        topLeft = Offset(left + barWidth + gap, top),
-        size = Size(barWidth, barHeight),
-        cornerRadius = radius,
-      )
+      // V3：暂停时中央显示「播放」三角，与底部主按钮语义一致。
+      val path = Path().apply {
+        moveTo(size.width * 0.40f, size.height * 0.30f)
+        lineTo(size.width * 0.70f, size.height * 0.50f)
+        lineTo(size.width * 0.40f, size.height * 0.70f)
+        close()
+      }
+      drawPath(path = path, color = BiliColors.TextPrimary)
     }
   }
 }
@@ -821,77 +848,90 @@ private fun PlayerTopOverlay(
   modifier: Modifier = Modifier,
 ) {
   val displayTitle = convertChineseText(title.ifBlank { request.title })
-  val ownerName = convertChineseText(request.ownerName)
+  // V3：标题里带「· 中文配音 / · 原版」这类版本后缀时，顶部显示可切换的版本胶囊。
+  val versionLabel = displayTitle.substringAfter("·", "").trim()
+    .takeIf { it.isNotEmpty() && it.length <= 10 }
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .height(BiliSizing.PlayerTopGradientHeight)
+      .height(96.dp)
       .background(
         Brush.verticalGradient(
           colorStops = arrayOf(
-            0.0f to BiliColors.OverlayStrong,
-            0.62f to BiliColors.OverlayMedium,
-            1.0f to BiliColors.OverlayTransparent,
+            0.0f to Color(0xCC07050A),
+            0.62f to Color(0x5507050A),
+            1.0f to Color(0x0007050A),
           ),
         ),
       ),
   ) {
-    Column(
+    Row(
       modifier = Modifier
         .align(Alignment.TopStart)
         .fillMaxWidth()
-        .padding(
-          start = BiliSizing.PlayerOverlayHorizontalPadding,
-          top = BiliSizing.PlayerTopPadding,
-          end = if (showClock) BiliSizing.PlayerTopTimeReservedWidth else BiliSizing.PlayerOverlayHorizontalPadding,
-        ),
-      verticalArrangement = Arrangement.spacedBy(BiliSpacing.Sm),
+        .padding(start = 20.dp, top = 16.dp, end = 20.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+      Box(
+        modifier = Modifier
+          .size(32.dp)
+          .clip(CircleShape)
+          .background(Color(0xB31A101C))
+          .border(1.dp, Color(0x33FFFFFF), CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.ic_player_chevron_left),
+          contentDescription = null,
+          tint = V3Colors.PinkSoft,
+          modifier = Modifier.size(16.dp),
+        )
+      }
       Text(
         text = displayTitle,
-        color = BiliColors.TextPrimary,
-        fontSize = BiliTypography.PlayerTitle,
-        fontWeight = FontWeight.Bold,
+        color = V3Colors.TextPrimary,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.ExtraBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f, fill = false),
       )
-      val pubdate = request.formatPubdate()
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(BiliSpacing.Md),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        if (ownerName.isNotBlank()) {
-          PlayerMetaItem(
-            iconRes = R.drawable.ic_nav_account,
-            text = ownerName,
-            modifier = Modifier.weight(1f, fill = false),
+      if (versionLabel != null) {
+        Row(
+          modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0x9E140D18))
+            .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(8.dp))
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            painter = painterResource(R.drawable.ic_player_playlist),
+            contentDescription = null,
+            tint = V3Colors.PinkSoft,
+            modifier = Modifier.size(11.dp),
           )
-        }
-        if (pubdate != null) {
-          PlayerMetaItem(
-            iconRes = R.drawable.ic_player_calendar,
-            text = stringResource(R.string.player_meta_pubdate, pubdate),
-          )
-        }
-        if (request.viewCount > 0) {
-          PlayerMetaItem(
-            iconRes = R.drawable.ic_video_play_count,
-            text = stringResource(R.string.player_meta_view_count, request.viewCount.formatCompactCountText()),
+          Text(
+            text = "$versionLabel · 切换",
+            color = V3Colors.TextPrimary,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
           )
         }
       }
-    }
-    if (showClock) {
-      ClockOverlay(
-        clockText = clockText,
-        modifier = Modifier
-          .align(Alignment.TopEnd)
-          .padding(
-            top = BiliSizing.ClockOverlayTopPadding,
-            end = BiliSizing.ClockOverlayEndPadding,
-          ),
-      )
+      Spacer(modifier = Modifier.weight(1f))
+      if (showClock) {
+        Text(
+          text = clockText,
+          color = Color(0xB3FFFFFF),
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+        )
+      }
     }
   }
 }
@@ -943,39 +983,74 @@ private fun PlayerBottomOverlay(
   onlineCountText: String,
   currentCodecText: String,
   tripleActions: PlayerTripleActions,
+  autoPlayLabel: String,
+  qualityQuickLabel: String,
+  completionCountdownSeconds: Int,
   modifier: Modifier = Modifier,
 ) {
+  val currentPosition = previewPositionMs ?: positionState.value
+  val speedLabel = if (abs(playbackSpeed - playbackSpeed.roundToInt()) < 0.001f) {
+    String.format(Locale.US, "%.1fx", playbackSpeed)
+  } else {
+    "${playbackSpeed}x"
+  }
+  val statusMeta = listOf(autoPlayLabel, qualityQuickLabel)
+    .filter { it.isNotBlank() }
+    .joinToString(" · ")
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .height(BiliSizing.PlayerBottomGradientHeight)
       .background(
-        // UIUX-01：与精选同一条三段 scrim，底部控件区不再出现硬切暗边。
+        // V3：底部改为轻 scrim + 胶囊控件，不再使用大块纯黑遮罩。
         Brush.verticalGradient(
           colorStops = arrayOf(
-            0.0f to BiliColors.OverlayTransparent,
-            0.20f to BiliColors.OverlayMedium,
-            0.52f to BiliColors.OverlayStrong,
-            1.0f to BiliColors.OverlayStrong,
+            0.0f to Color(0x0007050A),
+            0.36f to Color(0x6607050A),
+            0.72f to Color(0xC407050A),
+            1.0f to Color(0xEE07050A),
           ),
         ),
       )
-      .padding(
-        start = BiliSizing.PlayerOverlayHorizontalPadding,
-        end = BiliSizing.PlayerOverlayHorizontalPadding,
-        bottom = BiliSizing.PlayerBottomPadding,
-      ),
+      .padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
     verticalArrangement = Arrangement.Bottom,
   ) {
-    PlayerProgressRow(
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "${currentPosition.toPlayerTime()} / ${durationState.value.toPlayerTime()}",
+        color = Color(0xCCF6F1F5),
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold,
+      )
+      Spacer(modifier = Modifier.weight(1f))
+      if (statusMeta.isNotBlank()) {
+        Text(
+          text = statusMeta,
+          color = Color(0xA6F6F1F5),
+          fontSize = 8.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0x14FFFFFF))
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        )
+      }
+    }
+    Spacer(modifier = Modifier.height(5.dp))
+    TvProgressBar(
       positionState = positionState,
       durationState = durationState,
       bufferedPercentageState = bufferedPercentageState,
       airJumpSegments = airJumpSegments,
       isFocused = progressFocused,
       previewPositionMs = previewPositionMs,
+      modifier = Modifier.fillMaxWidth(),
     )
-    Spacer(modifier = Modifier.height(BiliSpacing.Lg))
+    Spacer(modifier = Modifier.height(8.dp))
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -984,23 +1059,60 @@ private fun PlayerBottomOverlay(
         playing = playing,
         liked = tripleActions.liked,
         danmakuEnabled = danmakuSettings.enabled,
-        speed = playbackSpeed,
         focusedControl = if (progressFocused) null else focusedControl,
         chargeProgress = tripleActions.chargeProgress,
         onActivate = onControlActivated,
+        controls = PlayerControl.TvControls,
       )
       Spacer(modifier = Modifier.weight(1f))
-      PlayerStatusTexts(
-        request = request,
-        info = info,
-        danmakuSettings = danmakuSettings,
-        onlineCountText = onlineCountText,
-        currentCodecText = currentCodecText,
+      PlayerQuickPill(text = autoPlayLabel)
+      Spacer(modifier = Modifier.width(6.dp))
+      PlayerQuickPill(text = qualityQuickLabel)
+      Spacer(modifier = Modifier.width(6.dp))
+      PlayerQuickPill(text = speedLabel)
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "确认 播放/暂停 · 方向键 移动焦点 · 返回 收起控件",
+        color = Color(0x80FFFFFF),
+        fontSize = 7.5.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+      )
+      Spacer(modifier = Modifier.weight(1f))
+      Text(
+        text = "片尾提前 ${completionCountdownSeconds} 秒提示，可取消或自动播放",
+        color = Color(0x80FFFFFF),
+        fontSize = 7.5.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
       )
     }
-    Spacer(modifier = Modifier.height(BiliSpacing.Md))
-    PlayerKeyHint(text = stringResource(R.string.player_hint_player_controls))
   }
+}
+
+@Composable
+private fun PlayerQuickPill(
+  text: String,
+  modifier: Modifier = Modifier,
+) {
+  val shape = RoundedCornerShape(8.dp)
+  Text(
+    text = text,
+    color = Color(0xD1F6F1F5),
+    fontSize = 8.sp,
+    fontWeight = FontWeight.Bold,
+    maxLines = 1,
+    modifier = modifier
+      .clip(shape)
+      .background(Color(0x8C110B15))
+      .border(1.dp, Color(0x29FFFFFF), shape)
+      .padding(horizontal = 9.dp, vertical = 6.dp),
+  )
 }
 
 /**
@@ -1012,59 +1124,158 @@ internal fun PlayerControlRow(
   playing: Boolean,
   liked: Boolean,
   danmakuEnabled: Boolean,
-  speed: Float,
   focusedControl: PlayerControl?,
   chargeProgress: Float,
   onActivate: (PlayerControl) -> Unit,
   modifier: Modifier = Modifier,
+  // 精选页专用：控件行末尾追加一个「换一批」按钮。普通播放页没有这个概念，默认不显示。
+  showRefresh: Boolean = false,
+  refreshFocused: Boolean = false,
+  onRefresh: () -> Unit = {},
+  controls: List<PlayerControl> = PlayerControl.LegacyControls,
 ) {
   Row(
     modifier = modifier,
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(BiliSizing.PlayerControlRowSpacing),
+    horizontalArrangement = Arrangement.spacedBy(7.dp),
   ) {
-    PlayerControl.entries.forEach { control ->
+    controls.forEach { control ->
       val focused = focusedControl == control
-      val tint = when (control) {
-        PlayerControl.Like -> if (liked) BiliColors.BiliPink else BiliColors.TextSecondary
-        PlayerControl.Danmaku -> if (danmakuEnabled) BiliColors.BiliPink else BiliColors.TextTertiary
-        PlayerControl.Speed -> if (abs(speed - 1f) > PlayerSpeedActiveTolerance) BiliColors.BiliPink else BiliColors.TextSecondary
-        else -> BiliColors.TextSecondary
-      }.let { idleTint -> if (focused) BiliColors.TextPrimary else idleTint }
+      val primary = control == PlayerControl.PlayPause
+      val active = when (control) {
+        PlayerControl.Like -> liked
+        PlayerControl.Danmaku -> danmakuEnabled
+        else -> false
+      }
+      val label = when (control) {
+        PlayerControl.PlayPause -> if (playing) "暂停" else "播放"
+        PlayerControl.Like -> if (liked) "已点赞" else "点赞"
+        PlayerControl.Danmaku -> stringResource(control.labelRes) + " · " + stringResource(
+          if (danmakuEnabled) R.string.player_value_on else R.string.player_value_off,
+        )
+        PlayerControl.Content -> "版本 · 选集"
+        PlayerControl.Settings -> "播放设置"
+        PlayerControl.Next -> stringResource(control.labelRes)
+      }
       val iconRes = if (control == PlayerControl.PlayPause && playing) {
         R.drawable.ic_player_pause
       } else {
         control.iconRes
       }
       Box(contentAlignment = Alignment.Center) {
-        PlayerIconButton(
+        PlayerPillButton(
           iconRes = iconRes,
-          contentDescription = stringResource(control.labelRes),
+          label = label,
+          primary = primary,
+          active = active,
           focused = focused,
-          tint = tint,
           onClick = { onActivate(control) },
         )
         if (control == PlayerControl.Like && chargeProgress >= 0f) {
           TripleChargeRing(
             progress = chargeProgress,
-            modifier = Modifier.size(BiliSizing.PlayerControlIconButtonSize),
-          )
-        }
-        // B8：弹幕开关必须一眼看出当前状态；只靠粉/灰图标不够明确。
-        if (control == PlayerControl.Danmaku) {
-          Text(
-            text = stringResource(
-              if (danmakuEnabled) R.string.player_value_on else R.string.player_value_off,
-            ),
-            color = tint,
-            fontSize = BiliTypography.CardMeta,
-            modifier = Modifier
-              .align(Alignment.BottomEnd)
-              .offset(x = -BiliSpacing.Xxs, y = -BiliSpacing.Xxs),
+            modifier = Modifier.size(40.dp),
           )
         }
       }
     }
+    if (showRefresh) {
+      PlayerPillButton(
+        iconRes = R.drawable.ic_player_refresh,
+        label = stringResource(R.string.player_control_refresh),
+        primary = false,
+        active = false,
+        focused = refreshFocused,
+        onClick = onRefresh,
+      )
+    }
+  }
+}
+
+/** V3 播放器胶囊按钮：主按钮粉橙渐变，其余深色玻璃描边；满足焦点放大 + 粉色描边。 */
+@Composable
+private fun PlayerPillButton(
+  @DrawableRes iconRes: Int,
+  label: String,
+  primary: Boolean,
+  active: Boolean,
+  focused: Boolean,
+  onClick: () -> Unit,
+) {
+  val shape = RoundedCornerShape(9.dp)
+  val scale by animateFloatAsState(
+    targetValue = if (focused) 1.05f else 1f,
+    animationSpec = tween(durationMillis = BiliMotion.FocusMs, easing = BiliMotion.FocusEasing),
+    label = "player-pill-scale",
+  )
+  val idleBg by animateColorAsState(
+    targetValue = when {
+      active -> Color(0x3DFB7299)
+      focused -> Color(0x73FB7299)
+      else -> Color(0x99110B15)
+    },
+    animationSpec = tween(durationMillis = BiliMotion.FocusMs),
+    label = "player-pill-bg",
+  )
+  val idleBorder by animateColorAsState(
+    targetValue = when {
+      focused -> V3Colors.Pink
+      active -> Color(0x85FB7299)
+      else -> Color(0x2EFFFFFF)
+    },
+    animationSpec = tween(durationMillis = BiliMotion.FocusMs),
+    label = "player-pill-border",
+  )
+  val contentColor = when {
+    primary -> Color(0xFF2A0B15)
+    focused -> Color(0xFFFFFFFF)
+    active -> Color(0xFFFFA8C4)
+    else -> Color(0xFFF6F1F5)
+  }
+  Row(
+    modifier = Modifier
+      .height(32.dp)
+      .graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+      }
+      .clip(shape)
+      .then(
+        if (primary) {
+          Modifier.background(Brush.linearGradient(listOf(Color(0xFFFF8EB2), Color(0xFFFB7299))), shape)
+        } else {
+          Modifier.background(idleBg, shape).border(
+            width = if (focused) 2.dp else 1.dp,
+            color = idleBorder,
+            shape = shape,
+          )
+        },
+      )
+      .then(
+        if (primary && focused) {
+          Modifier.border(2.dp, Color(0xE6FFFFFF), shape)
+        } else {
+          Modifier
+        },
+      )
+      .optionalTouchClick(onClick)
+      .padding(horizontal = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+  ) {
+    Icon(
+      painter = painterResource(iconRes),
+      contentDescription = label,
+      tint = contentColor,
+      modifier = Modifier.size(14.dp),
+    )
+    Text(
+      text = label,
+      color = contentColor,
+      fontSize = 9.5.sp,
+      fontWeight = if (primary) FontWeight.ExtraBold else FontWeight.Bold,
+      maxLines = 1,
+    )
   }
 }
 
@@ -1485,7 +1696,7 @@ private fun VideoshotCroppedCanvas(
 }
 
 @Composable
-private fun PlayerEpisodesPanel(
+internal fun PlayerEpisodesPanel(
   episodes: List<PlaybackEpisode>,
   currentCid: Long,
   focusedIndex: Int,
@@ -1540,7 +1751,7 @@ private fun PlayerEpisodesPanel(
 }
 
 @Composable
-private fun PlayerVideoListPanel(
+internal fun PlayerVideoListPanel(
   titleRes: Int,
   request: PlaybackRequest,
   videos: List<VideoSummary>,
@@ -2309,7 +2520,7 @@ private fun VideoPanelMetric(
 internal fun PlayerSettingsPanel(
   activePanel: PlayerPanel,
   focusedIndex: Int,
-  info: PlaybackInfo,
+  info: PlaybackInfo?,
   currentCodecText: String,
   playbackSpeed: Float,
   danmakuSettings: DanmakuSettings,
@@ -2321,6 +2532,8 @@ internal fun PlayerSettingsPanel(
   val shape = RoundedCornerShape(topStart = BiliRadius.Panel, bottomStart = BiliRadius.Panel)
   val listState = rememberLazyListState()
   val performancePolicy = LocalBiliPerformancePolicy.current
+  // UIUX-02：内容入口不依赖取流信息；取流未回来时用一个空档位兜底，避免面板整层消失。
+  val currentQuality = info?.selectedQuality ?: PlaybackQuality(id = 0, description = "")
   val rowCount = activePanel.settingsRowCount(info, mainRows)
   LaunchedEffect(activePanel, focusedIndex, rowCount) {
     if (rowCount > 0) {
@@ -2378,10 +2591,11 @@ internal fun PlayerSettingsPanel(
       modifier = Modifier.fillMaxSize(),
     ) {
       when (activePanel) {
-        PlayerPanel.Main -> {
+        PlayerPanel.Main,
+        PlayerPanel.Content -> {
           itemsIndexed(mainRows, key = { _, row -> row.name }) { index, row ->
             val value = when (row) {
-              PlayerMainRow.Quality -> info.selectedQuality.description.withCodecLabel(currentCodecText)
+              PlayerMainRow.Quality -> info?.selectedQuality?.description?.withCodecLabel(currentCodecText).orEmpty()
               PlayerMainRow.Danmaku -> if (danmakuSettings.enabled) {
                 stringResource(R.string.player_value_on)
               } else {
@@ -2403,14 +2617,14 @@ internal fun PlayerSettingsPanel(
           }
         }
         PlayerPanel.Quality -> {
-          val qualities = info.qualities.ifEmpty { listOf(info.selectedQuality) }
+          val qualities = info?.qualities?.ifEmpty { listOf(currentQuality) } ?: listOf(currentQuality)
           itemsIndexed(qualities, key = { _, quality -> quality.id }) { index, quality ->
             SettingsRow(
               iconRes = R.drawable.ic_player_hd,
               title = convertChineseText(quality.description),
-              value = if (quality.id == info.selectedQuality.id) stringResource(R.string.player_value_current) else "",
+              value = if (quality.id == currentQuality.id) stringResource(R.string.player_value_current) else "",
               focused = focusedIndex == index,
-              trailingCheck = quality.id == info.selectedQuality.id,
+              trailingCheck = quality.id == currentQuality.id,
               onClick = onRowClick?.let { click -> { click(index) } },
             )
           }
@@ -2456,10 +2670,11 @@ internal fun PlayerSettingsPanel(
   }
 }
 
-private fun PlayerPanel.settingsRowCount(info: PlaybackInfo, mainRows: List<PlayerMainRow>): Int {
+private fun PlayerPanel.settingsRowCount(info: PlaybackInfo?, mainRows: List<PlayerMainRow>): Int {
   return when (this) {
-    PlayerPanel.Main -> mainRows.size
-    PlayerPanel.Quality -> info.qualities.size.coerceAtLeast(1)
+    PlayerPanel.Main,
+    PlayerPanel.Content -> mainRows.size
+    PlayerPanel.Quality -> info?.qualities?.size?.coerceAtLeast(1) ?: 1
     PlayerPanel.Danmaku -> DanmakuSettingsRowCount
     PlayerPanel.Speed -> PlayerSpeedOptions.size
     PlayerPanel.Episodes,
@@ -2745,24 +2960,21 @@ private val PlayerControl.iconRes: Int
   get() = when (this) {
     PlayerControl.Like -> R.drawable.ic_player_like
     PlayerControl.PlayPause -> R.drawable.ic_player_play
-    PlayerControl.Quality -> R.drawable.ic_player_hd
     PlayerControl.Danmaku -> R.drawable.ic_player_danmaku
-    PlayerControl.Speed -> R.drawable.ic_player_speed
+    PlayerControl.Content -> R.drawable.ic_player_playlist
     PlayerControl.Settings -> R.drawable.ic_player_settings
+    PlayerControl.Next -> R.drawable.ic_player_play
   }
 
 private val PlayerControl.labelRes: Int
   get() = when (this) {
     PlayerControl.Like -> R.string.player_control_like
     PlayerControl.PlayPause -> R.string.player_control_play_pause
-    PlayerControl.Quality -> R.string.player_settings_quality
     PlayerControl.Danmaku -> R.string.player_control_danmaku
-    PlayerControl.Speed -> R.string.player_control_speed
+    PlayerControl.Content -> R.string.player_control_content
     PlayerControl.Settings -> R.string.player_control_settings
+    PlayerControl.Next -> R.string.player_control_next
   }
-
-/** 倍速是否生效的浮点容差（1.0x/1.25x 这类值不能被 0.01 的误差判成不同档）。 */
-private const val PlayerSpeedActiveTolerance = 0.01f
 
 private val PlayerTouchAction.iconRes: Int
   @DrawableRes
@@ -2809,6 +3021,7 @@ private fun PlayerTouchAction.isActive(activePanel: PlayerPanel): Boolean {
 private val PlayerPanel.titleRes: Int
   get() = when (this) {
     PlayerPanel.Main -> R.string.player_settings_title
+    PlayerPanel.Content -> R.string.player_panel_content
     PlayerPanel.Quality -> R.string.player_settings_quality
     PlayerPanel.Danmaku -> R.string.player_settings_danmaku
     PlayerPanel.Speed -> R.string.player_settings_speed

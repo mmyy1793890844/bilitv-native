@@ -142,10 +142,11 @@ internal class PgcHomeViewModel(
     if (season.seasonType == ShortPlaySeasonType) {
       return repository.getShortPlayVideo(season.link)?.copy(singleBackExit = true)
     }
-    val episode = repository.getFirstEpisode(season.seasonId) ?: return null
+    // 2026-12-27：同一个电影季里可能有「原版 / 中文 / 粤配版」等多个可播版本，
+    // 这里不再固定取第一集；只带季引用出去，由 AppShell 拉完整季详情后弹版本选择（或直接播唯一正片）。
     return VideoSummary(
-      bvid = episode.bvid,
-      title = episode.title.ifBlank { season.title },
+      bvid = "",
+      title = season.title,
       pic = season.cover,
       ownerName = "",
       ownerFace = "",
@@ -155,9 +156,11 @@ internal class PgcHomeViewModel(
       duration = 0,
       pubdate = 0L,
       badge = "",
-      cid = episode.cid,
+      cid = 0L,
       // vc147 问题1：PGC 剧集返回键一次即退出播放，回到该行原卡片。
       singleBackExit = true,
+      pgcSeasonId = season.seasonId,
+      pgcEpId = season.epId,
     )
   }
 

@@ -32,12 +32,18 @@ internal class HistoryFeedViewModel(
       return
     }
 
+    // 历史页每次进入/从播放返回都要跟云端对齐；已有列表时静默刷新，
+    // 不切到 Loading（否则焦点恢复会落空、页面还会闪一下骨架屏）。
+    val previousState = _viewState.value.state
+    val silentRefresh = forceRefresh && previousState is UserFeedState.Success
     val requestId = ++firstPageRequestId
-    nextViewAt = 0L
-    nextMax = 0L
     firstPageJob?.cancel()
     nextPageJob?.cancel()
-    _viewState.value = UserFeedViewState(UserFeedState.Loading)
+    if (!silentRefresh) {
+      nextViewAt = 0L
+      nextMax = 0L
+      _viewState.value = UserFeedViewState(UserFeedState.Loading)
+    }
 
     firstPageJob = viewModelScope.launch {
       var nextViewAtValue = 0L
@@ -59,6 +65,10 @@ internal class HistoryFeedViewModel(
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
+        if (silentRefresh) {
+          // 静默刷新失败就保留上一次成功拉取的列表，等下一次进入/手动刷新再试。
+          return@launch
+        }
         UserFeedState.Failed(error.message.orEmpty())
       }
 

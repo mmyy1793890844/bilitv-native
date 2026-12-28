@@ -2,12 +2,16 @@ package com.kirin.bilitv.ui.live
 
 import android.graphics.Color
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -30,19 +36,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DefaultDataSource
@@ -80,9 +92,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-private const val DanmakuMaxLines = 8
+// FIX-LIVE-DANMAKU-LAYOUT：原实现把直播弹幕做成右上角一列静态文字（宽 620dp ≈ 屏宽 57%），
+// 视觉上正好压在画面中间挡住内容。现改为左下角一小块半透明区域，4 条轨道从右往左匀速滚过，
+// 滚出左边即回收——弹幕不再占据画面主体，也不会有文字堆在中间不动。
+private const val LiveDanmakuLaneCount = 4
+private const val LiveDanmakuWidthFraction = 0.40f
+private const val LiveDanmakuRollDurationMs = 9_000
+// 兜底上限：滚完的条目由 onExpired 回收；若动画因页面切走等原因没回调，也不至于无限堆积。
+private const val LiveDanmakuMaxPending = 24
+private val LiveDanmakuLaneHeight = 26.dp
+private val LiveDanmakuAreaCorner = 12.dp
+private val LiveDanmakuAreaBackdrop = androidx.compose.ui.graphics.Color(0x24000000)
+private const val LiveDanmakuTextAlpha = 0.92f
 private const val LiveTitleWidthFraction = 0.62f
 // FIX-REGRESSION-20261119：直播 Source error 常是 CDN 首包抖动，ExoPlayer 内部重试后
 // 仍能出帧。红字必须等回退链全部失败并超过宽限期才显示，出帧/READY 后主动清除。
@@ -132,7 +156,9 @@ fun LivePlayerScreen(
   var danmakuEnabled by remember { mutableStateOf(true) }
   var danmakuState by remember { mutableStateOf(LiveDanmakuState.Connecting) }
   var playerPaused by remember { mutableStateOf(false) }
-  val danmakuMessages = remember { mutableStateListOf<LiveDanmakuMessage>() }
+  // 每条弹幕带一个自增 id：滚动动画与回收都按 id 走，避免同一毫秒到达的多条互相顶替。
+  val danmakuItems = remember { mutableStateListOf<LiveDanmakuUiItem>() }
+  val danmakuSeq = remember { AtomicInteger(0) }
 
   val focusRequester = remember { FocusRequester() }
   val qualityFailedText = stringResource(R.string.live_player_quality_failed)
@@ -144,9 +170,9 @@ fun LivePlayerScreen(
         val ticket = danmakuUiGeneration.get()
         danmakuScope.launch(Dispatchers.Main.immediate) {
           if (ticket != danmakuUiGeneration.get()) return@launch
-          danmakuMessages.add(message)
-          while (danmakuMessages.size > DanmakuMaxLines) {
-            danmakuMessages.removeAt(0)
+          danmakuItems.add(LiveDanmakuUiItem(id = danmakuSeq.incrementAndGet().toLong(), message = message))
+          while (danmakuItems.size > LiveDanmakuMaxPending) {
+            danmakuItems.removeAt(0)
           }
         }
       },
@@ -281,8 +307,11 @@ fun LivePlayerScreen(
   DisposableEffect(player) {
     // T-30：直播播放页整段算「有播放任务」，退后台不回收播放器。
     AppBackgroundRelease.setOwnerActive(PlaybackOwners.LivePlayerScreen, true)
+    // FIX-BG-PAUSE：只声明 owner 不注册，后台暂停遍历不到它 —— 切走后直播还在后台响。
+    val unregister = AppBackgroundRelease.registerPlayer(player) { false }
     onDispose {
       AppBackgroundRelease.setOwnerActive(PlaybackOwners.LivePlayerScreen, false)
+      unregister()
       player.stop()
       player.release()
     }
@@ -404,16 +433,33 @@ fun LivePlayerScreen(
   LaunchedEffect(roomId, danmakuEnabled) {
     danmakuUiGeneration.incrementAndGet()
     danmakuClient.disconnect()
-    danmakuMessages.clear()
+    danmakuItems.clear()
     if (!danmakuEnabled) {
       return@LaunchedEffect
+    }
+    // FIX-LIVE-DANMAKU3：B 站把弹幕 token 与「取 token 时的身份」绑定。
+    // 登录态下必须三件套一致（Cookie + auth 里的 uid + token），只带 Cookie 而 uid=0
+    // 同样会被判定身份不符、101 后立刻 EOF。拿不到 mid 就整条走游客链路。
+    val session = runCatching { appContainer.sessionStore.session.first() }.getOrNull()
+    val loggedInMid = session?.mid?.takeIf { session.sessData?.isNotBlank() == true && it > 0L }
+    val danmakuCookie = if (loggedInMid != null) {
+      runCatching {
+        com.kirin.bilitv.core.network.BiliHeaders.cookie(
+          sessData = appContainer.sessionStore.sessData.first(),
+          biliJct = appContainer.sessionStore.biliJct.first(),
+          buvid3 = appContainer.sessionStore.buvid3.first(),
+          buvid4 = appContainer.sessionStore.buvid4.first(),
+        )
+      }.getOrNull()
+    } else {
+      null
     }
     val danmuInfo =
       runCatching {
         var info: LiveDanmuInfo? = null
         // token 请求偶发 -352/超时；一次失败就整场置灰是“有时有、有时没有”的主因之一。
         for (attempt in 0..2) {
-          info = runCatching { repository.getDanmuInfo(roomId) }.getOrNull()
+          info = runCatching { repository.getDanmuInfo(roomId, anonymous = loggedInMid == null) }.getOrNull()
           if (info?.token?.isNotBlank() == true && info?.primaryHost?.isNotBlank() == true) break
           if (attempt < 2) delay(1_500L * (attempt + 1))
         }
@@ -433,6 +479,8 @@ fun LivePlayerScreen(
       plainPort = danmuInfo.wsPort,
       token = danmuInfo.token,
       roomId = roomId,
+      uid = loggedInMid ?: 0L,
+      cookie = danmakuCookie,
     )
   }
 
@@ -606,7 +654,7 @@ fun LivePlayerScreen(
       }
     }
 
-    if (danmakuEnabled && danmakuMessages.isEmpty() && !panelVisible) {
+    if (danmakuEnabled && danmakuItems.isEmpty() && !panelVisible) {
       Text(
         text = when (danmakuState) {
           LiveDanmakuState.Unavailable -> stringResource(R.string.live_player_danmaku_unavailable)
@@ -621,34 +669,17 @@ fun LivePlayerScreen(
       )
     }
 
-    if (danmakuEnabled && danmakuMessages.isNotEmpty()) {
-      Column(
+    // FIX-LIVE-DANMAKU-LAYOUT：弹幕落在左下角一小块半透明区域里滚动，不再压画面中间。
+    if (danmakuEnabled && danmakuItems.isNotEmpty()) {
+      LiveDanmakuRoller(
+        items = danmakuItems,
+        onExpired = { id -> danmakuItems.removeAll { it.id == id } },
         modifier = Modifier
-          .align(Alignment.TopEnd)
-          .padding(top = BiliSpacing.Xxl, end = BiliSpacing.Xl)
-          .width(BiliSizing.DanmakuOverlayWidth),
-        verticalArrangement = Arrangement.spacedBy(BiliSpacing.Xxs),
-      ) {
-        danmakuMessages.forEach { message ->
-          Row(horizontalArrangement = Arrangement.spacedBy(BiliSpacing.Xs)) {
-            if (message.userName.isNotBlank()) {
-              Text(
-                text = message.userName + "：",
-                color = BiliColors.BiliPink,
-                fontSize = BiliTypography.BodySmall,
-                maxLines = 1,
-              )
-            }
-            Text(
-              text = message.text,
-              color = BiliColors.TextPrimary,
-              fontSize = BiliTypography.BodySmall,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-      }
+          .align(Alignment.BottomStart)
+          .padding(start = BiliSpacing.Xl, bottom = BiliSpacing.Xxl + BiliSpacing.Xl)
+          .fillMaxWidth(LiveDanmakuWidthFraction)
+          .height(LiveDanmakuLaneHeight * LiveDanmakuLaneCount),
+      )
     }
 
     if (!panelVisible) {
@@ -796,5 +827,112 @@ internal fun Long.formatLiveOnlineText(): String {
       "${this / 1_000L}.${(this % 1_000L) / 100L}",
     )
     else -> this.toString()
+  }
+}
+
+/** 直播弹幕的 UI 条目。id 只服务于滚动动画与回收，与弹幕内容无关。 */
+private data class LiveDanmakuUiItem(
+  val id: Long,
+  val message: LiveDanmakuMessage,
+)
+
+/**
+ * 左下角滚动弹幕区（FIX-LIVE-DANMAKU-LAYOUT）。
+ *
+ * 旧实现是右上角一列最多 8 行静态文字，宽 620dp，等于四百多像素横在画面中间；
+ * 现在只在左下角占 40% 宽、4 条轨道的一小块半透明区域，每条从右边缘匀速滚到左边缘外，
+ * 滚完就交给 [onExpired] 回收。画面主体不被遮挡，也不会有一堆文字定在中间不动。
+ */
+@Composable
+private fun LiveDanmakuRoller(
+  items: List<LiveDanmakuUiItem>,
+  onExpired: (Long) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BoxWithConstraints(
+    modifier = modifier
+      .clip(RoundedCornerShape(LiveDanmakuAreaCorner))
+      .background(LiveDanmakuAreaBackdrop),
+  ) {
+    val density = LocalDensity.current
+    val laneHeightPx = with(density) { LiveDanmakuLaneHeight.toPx() }
+    val containerWidthPx = with(density) { maxWidth.toPx() }
+    // 轨道轮转：新消息落到下一条轨道，同轨的两条天然错开，不必等前一条滚完。
+    val laneCursor = remember { intArrayOf(0) }
+    items.forEach { item ->
+      key(item.id) {
+        val lane = remember(item.id) {
+          laneCursor[0].also { laneCursor[0] = (laneCursor[0] + 1) % LiveDanmakuLaneCount }
+        }
+        LiveDanmakuRollingLine(
+          item = item,
+          lane = lane,
+          laneHeightPx = laneHeightPx,
+          containerWidthPx = containerWidthPx,
+          onExpired = onExpired,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun LiveDanmakuRollingLine(
+  item: LiveDanmakuUiItem,
+  lane: Int,
+  laneHeightPx: Float,
+  containerWidthPx: Float,
+  onExpired: (Long) -> Unit,
+) {
+  var textWidthPx by remember { mutableFloatStateOf(0f) }
+  val progress = remember(item.id) { Animatable(1f) }
+  LaunchedEffect(item.id, containerWidthPx) {
+    if (containerWidthPx <= 0f) return@LaunchedEffect
+    // 等文本量出宽度再起跑：宽度还是 0 就起跑的话，第一帧会按 0 算位移，左侧留半截。
+    snapshotFlow { textWidthPx }.first { it > 0f }
+    progress.snapTo(1f)
+    progress.animateTo(
+      targetValue = 0f,
+      animationSpec = tween(durationMillis = LiveDanmakuRollDurationMs, easing = LinearEasing),
+    )
+    onExpired(item.id)
+  }
+  Row(
+    modifier = Modifier
+      .graphicsLayer {
+        // progress=1 时整条在右边缘外，progress=0 时整条到左边缘外。
+        translationX = progress.value * (containerWidthPx + textWidthPx) - textWidthPx
+        translationY = lane * laneHeightPx
+      }
+      .height(LiveDanmakuLaneHeight)
+      .onSizeChanged { textWidthPx = it.width.toFloat() },
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(BiliSpacing.Xs),
+  ) {
+    val shadowStyle = androidx.compose.ui.text.TextStyle(
+      shadow = androidx.compose.ui.graphics.Shadow(
+        color = androidx.compose.ui.graphics.Color(0xCC000000),
+        offset = androidx.compose.ui.geometry.Offset(1f, 1f),
+        blurRadius = 3f,
+      ),
+    )
+    if (item.message.userName.isNotBlank()) {
+      Text(
+        text = item.message.userName + "：",
+        color = BiliColors.BiliPink.copy(alpha = LiveDanmakuTextAlpha),
+        fontSize = BiliTypography.BodySmall,
+        maxLines = 1,
+        softWrap = false,
+        style = shadowStyle,
+      )
+    }
+    Text(
+      text = item.message.text,
+      color = BiliColors.TextPrimary.copy(alpha = LiveDanmakuTextAlpha),
+      fontSize = BiliTypography.BodySmall,
+      maxLines = 1,
+      softWrap = false,
+      style = shadowStyle,
+    )
   }
 }

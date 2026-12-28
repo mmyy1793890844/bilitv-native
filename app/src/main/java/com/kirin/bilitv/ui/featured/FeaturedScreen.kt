@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,15 +74,22 @@ import com.kirin.bilitv.core.player.DanmakuSettingsStore
 import com.kirin.bilitv.core.player.PlaybackCodecPreference
 import com.kirin.bilitv.core.player.PlaybackQualityPreference
 import com.kirin.bilitv.core.player.PlaybackRepository
+import com.kirin.bilitv.core.player.PlaybackRequest
+import com.kirin.bilitv.core.player.PlaybackVideoMetadata
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.core.social.VideoInteractionRepository
+import com.kirin.bilitv.ui.common.ClockOverlay
 import com.kirin.bilitv.ui.common.FeedStatusScreen
+import com.kirin.bilitv.ui.common.currentClockMinuteKey
+import com.kirin.bilitv.ui.common.currentClockText
 import com.kirin.bilitv.ui.i18n.convertChineseText
 import com.kirin.bilitv.ui.player.DanmakuSettingsRowCount
 import com.kirin.bilitv.ui.player.MiniProgressBar
 import com.kirin.bilitv.ui.player.PlayerControl
 import com.kirin.bilitv.ui.player.PlayerControlRow
+import com.kirin.bilitv.ui.player.SeekAccelerator
 import com.kirin.bilitv.ui.player.PlayerDanmakuLayer
+import com.kirin.bilitv.ui.player.PlayerEpisodesPanel
 import com.kirin.bilitv.ui.player.PlayerKeyHint
 import com.kirin.bilitv.ui.player.PlayerMainRow
 import com.kirin.bilitv.ui.player.PlayerMetaItem
@@ -90,6 +98,8 @@ import com.kirin.bilitv.ui.player.PlayerProgressRow
 import com.kirin.bilitv.ui.player.PlayerSettingsPanel
 import com.kirin.bilitv.ui.player.PlayerTripleActions
 import com.kirin.bilitv.ui.player.PlayerTripleOverlay
+import com.kirin.bilitv.ui.player.PlayerVideoListPanel
+import com.kirin.bilitv.ui.player.UpVideoOrderLatest
 import com.kirin.bilitv.ui.player.PlayerSpeedOptions
 import com.kirin.bilitv.ui.player.TripleMenuLikeIndex
 import com.kirin.bilitv.ui.player.adjustDanmakuSettings
@@ -137,7 +147,10 @@ internal fun FeaturedScreen(
 
   onRestoreFocusHandled: (Int) -> Unit,
   playbackRepository: PlaybackRepository,
+  videoRepository: com.kirin.bilitv.core.network.VideoRepository,
   interactionRepository: VideoInteractionRepository,
+  /** UIUX-02：从精选内容入口跳到普通播放页（UP主视频不在推荐流里时）。 */
+  onOpenVideo: (VideoSummary) -> Unit,
   playbackHttpClient: OkHttpClient,
   codecPreference: PlaybackCodecPreference,
   qualityPreference: PlaybackQualityPreference,
@@ -148,12 +161,18 @@ internal fun FeaturedScreen(
   onCollapseSidebar: () -> Unit,
   contentFocusRequestKey: Int,
   stopPlaybackKey: Int = 0,
+  /** 设置里的「显示时钟」：精选页右上角常驻时间沿用同一开关。 */
+  showClock: Boolean = true,
+  /** 长按菜单键换一批：由壳层把 featuredManualRefreshKey 自增，复用既有的刷新链路。 */
+  onRequestRefresh: () -> Unit = {},
   backInterceptor: FeaturedBackInterceptor? = null,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
 
   LaunchedEffect(viewModel) {
-    viewModel.loadFirstPageIfEmpty()
+    // 以前只在「首屏为空」时拉一次，导致 ViewModel 存活期间永远是同一批 20 条。
+    // 现在按陈旧阈值静默换一批，主人重新点开精选能看到新内容。
+    viewModel.refreshIfStale(FeaturedAutoRefreshStaleMs)
   }
 
   LaunchedEffect(viewModel, manualRefreshKey) {
@@ -192,7 +211,9 @@ internal fun FeaturedScreen(
     onRestoreFocusHandled = onRestoreFocusHandled,
     onLoadMore = viewModel::loadNextPage,
     playbackRepository = playbackRepository,
+    videoRepository = videoRepository,
     interactionRepository = interactionRepository,
+    onOpenVideo = onOpenVideo,
     playbackHttpClient = playbackHttpClient,
     codecPreference = codecPreference,
     qualityPreference = qualityPreference,
@@ -203,7 +224,10 @@ internal fun FeaturedScreen(
     onCollapseSidebar = onCollapseSidebar,
     contentFocusRequestKey = contentFocusRequestKey,
     stopPlaybackKey = stopPlaybackKey,
+    showClock = showClock,
+    onRequestRefresh = onRequestRefresh,
     backInterceptor = backInterceptor,
+    onWatchFeedback = viewModel::onWatchFeedback,
   )
 }
 
@@ -218,7 +242,10 @@ private fun FeaturedInlineFeed(
   onRestoreFocusHandled: (Int) -> Unit,
   onLoadMore: () -> Unit,
   playbackRepository: PlaybackRepository,
+  videoRepository: com.kirin.bilitv.core.network.VideoRepository,
   interactionRepository: VideoInteractionRepository,
+  /** UIUX-02：从精选内容入口跳到普通播放页（UP主视频不在推荐流里时）。 */
+  onOpenVideo: (VideoSummary) -> Unit,
   playbackHttpClient: OkHttpClient,
   codecPreference: PlaybackCodecPreference,
   qualityPreference: PlaybackQualityPreference,
@@ -229,11 +256,20 @@ private fun FeaturedInlineFeed(
   onCollapseSidebar: () -> Unit,
   contentFocusRequestKey: Int,
   stopPlaybackKey: Int,
+  showClock: Boolean = true,
+  onRequestRefresh: () -> Unit = {},
   backInterceptor: FeaturedBackInterceptor? = null,
+  /** 口味回流：这一条播了多久，切条/退出时交回 ViewModel 更新本地口味档案。 */
+  onWatchFeedback: (bvid: String, ownerMid: Long, title: String, watchedMs: Long, durationMs: Long) -> Unit =
+    { _, _, _, _, _ -> },
 ) {
   var activeIndex by rememberSaveable { mutableIntStateOf(0) }
   var manualNextToken by remember { mutableIntStateOf(0) }
   var stateText by remember { mutableStateOf("") }
+  // 拖动加速的诊断计数：只在本次页面存活的头几条打日志。
+  var seekLogCount by remember { mutableIntStateOf(0) }
+  // 意外暂停自愈的打点次数（每次进页面只打前几条，避免刷满 logcat）。
+  var pauseWatchLogCount by remember { mutableIntStateOf(0) }
   val contentFocusRequester = remember { FocusRequester() }
 
   // T-26：控件层状态。controlsVisible=信息层/进度条可见；menuOpen=遥控器菜单键钉住的控件层；
@@ -241,6 +277,8 @@ private fun FeaturedInlineFeed(
   var controlsVisible by remember { mutableStateOf(false) }
   var menuOpen by remember { mutableStateOf(false) }
   var previewPositionMs by remember { mutableStateOf<Long?>(null) }
+  // 左右键长按加速（与全屏播放器同一套算法）：单按 10s 级别，按住最多 ×16。
+  val seekAccelerator = remember { SeekAccelerator() }
   // UIUX-01：精选也走与普通播放完全同一套设置面板（Main / Quality / Danmaku / Speed）。
   var activePanel by remember { mutableStateOf(PlayerPanel.None) }
   var panelFocusIndex by remember { mutableIntStateOf(0) }
@@ -250,6 +288,23 @@ private fun FeaturedInlineFeed(
   var controlsShownAtMs by remember { mutableLongStateOf(0L) }
   var controlsHideDelayMs by remember { mutableLongStateOf(BiliMotion.PlayerControlsAutoHideMs) }
   var previewTick by remember { mutableIntStateOf(0) }
+  // 右上角常驻时间：不走信息层显隐，与全屏播放器同一套分钟轮转。
+  var clockText by remember { mutableStateOf(currentClockText()) }
+  var clockMinuteKey by remember { mutableLongStateOf(currentClockMinuteKey()) }
+  LaunchedEffect(showClock) {
+    if (!showClock) return@LaunchedEffect
+    while (true) {
+      val nextClockMinuteKey = currentClockMinuteKey()
+      if (nextClockMinuteKey != clockMinuteKey) {
+        clockMinuteKey = nextClockMinuteKey
+        clockText = currentClockText()
+      }
+      delay(ClockTickIntervalMs)
+    }
+  }
+  // 菜单键长按 = 换一批（刷新推荐首屏）。短按仍是原来的信息层开关，松手时才判定按住时长。
+  var menuHoldArmed by remember { mutableStateOf(false) }
+  var menuHoldStartMs by remember { mutableLongStateOf(0L) }
   // UIUX-01：首次进入精选的 3 秒轻提示（控件层亮起后由信息层内的 hint 接管）。
   var firstEntryHintVisible by remember { mutableStateOf(true) }
   val playerHandle = remember { FeaturedPlayerHandle() }
@@ -269,8 +324,13 @@ private fun FeaturedInlineFeed(
       scope = interactionScope,
       repository = interactionRepository,
       isPlaying = { playerHandle.player?.isPlaying == true },
-      pausePlayback = { playerHandle.player?.pause() },
-      resumePlayback = { playerHandle.player?.play() },
+      // FIX-TRIPLE-PAUSE-MARK（2026-11-24）：三连暂停必须带 userPaused 标记。
+      // 旧写法裸调 player.pause()，面板被切条/返回键顶掉时配对的 resume 丢失，
+      // 只能靠每秒自愈在 1~2 秒后把画面拉回来——主人看到的「播着播着自己停一下又继续」。
+      // 现在 pause 即置位：自愈不会误救；closeMenu 的正常配对 resume 走 playByUser 清标记；
+      // 切条时装载链路也会清标记并 play()，所以菜单被顶掉也不会永久停住。
+      pausePlayback = { playerHandle.pauseByUser() },
+      resumePlayback = { playerHandle.playByUser() },
     )
   }
   var confirmPressArmed by remember { mutableStateOf(false) }
@@ -304,7 +364,8 @@ private fun FeaturedInlineFeed(
   // vc146 Bug3：精选页第 1 次返回 = 退出播放态（暂停并收起控件，停在当前帧），页面与焦点都不动。
   LaunchedEffect(stopPlaybackKey) {
     if (stopPlaybackKey > 0) {
-      runCatching { playerHandle.player?.pause() }
+      // 这是用户主动停的，标记后自愈不会把它拉回播放。
+      playerHandle.pauseByUser()
       controlsVisible = false
       menuOpen = false
       previewPositionMs = null
@@ -344,9 +405,18 @@ private fun FeaturedInlineFeed(
   // 未调出信息页时上下键直接切条；调出信息页（暂停 / 菜单键）后按下键把焦点送进控件行。
   var focusArea by remember { mutableStateOf(FeaturedFocusArea.Video) }
   var focusedControl by remember { mutableStateOf(PlayerControl.PlayPause) }
+  // 控件行末尾的「换一批」按钮（第 6 个位置）。它是可见的刷新键，不依赖长按菜单这种隐藏手势。
+  var refreshControlFocused by remember { mutableStateOf(false) }
   // 精选里临时选的清晰度：只作用于本条视频，绝不写进用户画质偏好。
   var sessionQualityId by remember(currentVideo.bvid) { mutableStateOf<Int?>(null) }
   var playbackSpeed by remember(currentVideo.bvid) { mutableFloatStateOf(1f) }
+  // UIUX-02：内容入口的数据与选中项。切条时清空，保证上下切条仍是精选的核心交互。
+  var contentMetadata by remember { mutableStateOf<PlaybackVideoMetadata?>(null) }
+  var episodeCidOverride by remember { mutableLongStateOf(0L) }
+  var contentVideos by remember { mutableStateOf<List<VideoSummary>>(emptyList()) }
+  var contentLoading by remember { mutableStateOf(false) }
+  var contentRequestGeneration by remember { mutableIntStateOf(0) }
+  var upVideoOrder by remember { mutableStateOf(UpVideoOrderLatest) }
 
   val playerPaused = playerHandle.player?.let { player ->
     !player.playWhenReady && player.playbackState != Player.STATE_IDLE
@@ -397,6 +467,9 @@ private fun FeaturedInlineFeed(
   fun commitPreviewSeek() {
     val preview = previewPositionMs ?: return
     previewPositionMs = null
+    // 一次拖动结束，加速倍数归零。
+    seekAccelerator.reset()
+    stateText = ""
     val player = playerHandle.player ?: return
     player.seekTo(preview.coerceAtLeast(0L))
     player.play()
@@ -408,57 +481,143 @@ private fun FeaturedInlineFeed(
   fun updatePreviewSeek(deltaMs: Long) {
     val player = playerHandle.player ?: return
     val duration = playerHandle.durationState.value.coerceAtLeast(0L)
+    // 时长未知（刚换片的那几百毫秒）就不累加：没有上界会把位置顶到总时长之外
+    // （实测出现过 11:19 / 11:04 这种进度条越界）。
+    if (duration <= 0L) return
     val base = previewPositionMs ?: player.currentPosition.coerceAtLeast(0L)
-    val next = if (duration > 0L) {
-      (base + deltaMs).coerceIn(0L, duration)
-    } else {
-      (base + deltaMs).coerceAtLeast(0L)
-    }
+    // FIX-SEEK-HOLD-ACCEL：按住左右键时步长逐级放大，长片不必一路狂按。
+    val step = seekAccelerator.nextStep(duration, SystemClock.elapsedRealtime())
+    val signedDelta = if (deltaMs < 0L) -step.deltaMs else step.deltaMs
+    val next = (base + signedDelta).coerceIn(0L, duration)
     previewPositionMs = next
     previewTick += 1
     controlsVisible = true
+    // 倍速生效时给一行明确反馈，主人不用猜现在一下跳多远。
+    stateText = if (step.multiplier > 1) "快进 ×${step.multiplier}" else ""
+    if (seekLogCount++ < SeekLogLimit) {
+      android.util.Log.i(
+        SeekLogTag,
+        "seek_preview mult=${step.multiplier} delta=${step.deltaMs} base=$base target=$next duration=$duration",
+      )
+    }
   }
 
   fun togglePlayPause() {
     val player = playerHandle.player ?: return
-    val wasPlaying = player.isPlaying
-    if (wasPlaying) {
-      player.pause()
+    if (player.isPlaying) {
+      playerHandle.pauseByUser()
     } else {
-      player.play()
+      playerHandle.playByUser()
     }
   }
 
   fun moveFocusedControl(delta: Int) {
-    val entries = PlayerControl.entries
-    val index = (entries.indexOf(focusedControl).coerceAtLeast(0) + delta)
+    val entries = PlayerControl.LegacyControls
+    if (delta > 0) {
+      // 已经在「换一批」上就是最后一格，右移不再动。
+      if (refreshControlFocused) return
+      val next = entries.indexOf(focusedControl).coerceAtLeast(0) + 1
+      if (next > entries.lastIndex) {
+        refreshControlFocused = true
+      } else {
+        focusedControl = entries[next]
+      }
+      return
+    }
+    if (refreshControlFocused) {
+      refreshControlFocused = false
+      return
+    }
+    val index = (entries.indexOf(focusedControl).coerceAtLeast(0) - 1)
       .coerceIn(0, entries.lastIndex)
     focusedControl = entries[index]
+  }
+
+  /** 「换一批」：清掉已看进度后重拉首页推荐，并把提示写进信息层状态位。 */
+  fun requestRefreshBatch() {
+    refreshControlFocused = false
+    stateText = "已换一批推荐"
+    onRequestRefresh()
+    showControls()
+  }
+
+  // 焦点离开控件行后不再保留「换一批」高亮，避免回来时莫名停在最后一格。
+  LaunchedEffect(focusArea) {
+    if (focusArea != FeaturedFocusArea.Control) refreshControlFocused = false
   }
 
   fun panelRowCount(): Int {
     return when (activePanel) {
       PlayerPanel.Main -> FeaturedMainRows.size
+      PlayerPanel.Content -> PlayerMainRow.Content.size
       PlayerPanel.Quality -> (playerHandle.infoState.value?.qualities?.size ?: 0).coerceAtLeast(1)
       PlayerPanel.Danmaku -> DanmakuSettingsRowCount
       PlayerPanel.Speed -> PlayerSpeedOptions.size
+      PlayerPanel.Episodes -> contentMetadata?.pages?.size ?: 0
+      PlayerPanel.UpVideos -> contentVideos.size
       else -> 0
+    }
+  }
+
+  /** UIUX-02：内容入口拉当前视频的分 P，用 view 接口；取流参数与 mcdn 回退一律不动。 */
+  fun loadContentMetadata() {
+    val bvid = currentVideo.bvid
+    if (contentMetadata?.bvid == bvid) return
+    val generation = ++contentRequestGeneration
+    contentLoading = true
+    interactionScope.launch {
+      val cid = playerHandle.resolvedCidState.value.takeIf { it > 0L }
+      val request = currentVideo.toFeaturedPlaybackRequest(cid = cid)
+      val metadata = runCatching { playbackRepository.getVideoMetadata(request) }.getOrNull()
+      // 切条/重新拉数据会让旧请求作废，绝不把上一条的选集写回新视频。
+      if (generation != contentRequestGeneration) return@launch
+      contentMetadata = metadata
+      contentLoading = false
+      showControls()
+    }
+  }
+
+  /** UIUX-02：内容入口拉该 UP 主的视频，复用首页同一份 space 接口。 */
+  fun loadUpVideos() {
+    val mid = currentVideo.ownerMid
+    if (mid <= 0L) {
+      contentVideos = emptyList()
+      return
+    }
+    contentLoading = true
+    val generation = ++contentRequestGeneration
+    interactionScope.launch {
+      val videos = runCatching {
+        videoRepository.getSpaceVideos(mid = mid, page = 1, order = upVideoOrder)
+      }.getOrDefault(emptyList())
+      if (generation != contentRequestGeneration) return@launch
+      contentVideos = videos.filter { it.bvid != currentVideo.bvid }
+      contentLoading = false
+      showControls()
     }
   }
 
   fun openPanel(panel: PlayerPanel) {
     // 取流还没回来就没有候选档位，别开一个空面板把按键全吃掉。
-    val info = playerHandle.infoState.value ?: return
+    // UIUX-02：内容入口不依赖取流信息，取流中也能打开选集 / UP 主视频。
+    if (panel == PlayerPanel.Main || panel == PlayerPanel.Quality || panel == PlayerPanel.Speed) {
+      if (playerHandle.infoState.value == null) return
+    }
     panelFocusIndex = when (panel) {
-      PlayerPanel.Quality -> info.qualities
-        .indexOfFirst { it.id == info.selectedQuality.id }
-        .coerceAtLeast(0)
+      PlayerPanel.Quality -> playerHandle.infoState.value?.let { info ->
+        info.qualities.indexOfFirst { it.id == info.selectedQuality.id }.coerceAtLeast(0)
+      } ?: 0
       PlayerPanel.Speed -> PlayerSpeedOptions
         .indexOfFirst { speed -> abs(speed - playbackSpeed) < SpeedMatchTolerance }
         .takeIf { index -> index >= 0 } ?: 0
+      PlayerPanel.Episodes -> contentMetadata?.pages
+        ?.indexOfFirst { page -> page.cid == episodeCidOverride }
+        ?.takeIf { it >= 0 } ?: 0
       else -> 0
     }
     activePanel = panel
+    if (panel == PlayerPanel.Episodes) loadContentMetadata()
+    if (panel == PlayerPanel.UpVideos) loadUpVideos()
     showControls()
   }
 
@@ -497,6 +656,22 @@ private fun FeaturedInlineFeed(
         playerHandle.player?.setPlaybackSpeed(playbackSpeed)
         activePanel = PlayerPanel.None
       }
+      // UIUX-02：内容入口两行 = 选集 / UP主视频。
+      PlayerPanel.Content -> when (panelFocusIndex) {
+        0 -> openPanel(PlayerPanel.Episodes)
+        1 -> openPanel(PlayerPanel.UpVideos)
+      }
+      PlayerPanel.Episodes -> {
+        val page = contentMetadata?.pages?.getOrNull(panelFocusIndex) ?: return
+        episodeCidOverride = page.cid
+        activePanel = PlayerPanel.None
+        showControls()
+      }
+      PlayerPanel.UpVideos -> {
+        val video = contentVideos.getOrNull(panelFocusIndex) ?: return
+        activePanel = PlayerPanel.None
+        onOpenVideo(video)
+      }
       else -> Unit
     }
     showControls()
@@ -510,21 +685,17 @@ private fun FeaturedInlineFeed(
     return true
   }
 
-  /** 控件行确认：与普通播放同一套六项语义（点赞 / 播放暂停 / 画质 / 弹幕 / 倍速 / 设置）。 */
+  /** UIUX-02：与首页同一套五项控件语义（播放 / 点赞三连 / 弹幕 / 内容入口 / 设置）。 */
   fun activateControl(control: PlayerControl) {
     when (control) {
-      PlayerControl.Like -> tripleActions.toggleLike()
       PlayerControl.PlayPause -> togglePlayPause()
-      PlayerControl.Quality -> openPanel(PlayerPanel.Quality)
+      PlayerControl.Like -> tripleActions.toggleLike()
       PlayerControl.Danmaku -> persistDanmakuSettings(danmakuSettings.copy(enabled = !danmakuSettings.enabled))
-      PlayerControl.Speed -> {
-        val currentIndex = PlayerSpeedOptions
-          .indexOfFirst { speed -> abs(speed - playbackSpeed) < SpeedMatchTolerance }
-          .takeIf { index -> index >= 0 } ?: 0
-        playbackSpeed = PlayerSpeedOptions[(currentIndex + 1) % PlayerSpeedOptions.size]
-        playerHandle.player?.setPlaybackSpeed(playbackSpeed)
-      }
+      // UIUX-02：第 4 项内容入口（选集 / UP主视频），与设置面板分开。
+      PlayerControl.Content -> openPanel(PlayerPanel.Content)
       PlayerControl.Settings -> openPanel(PlayerPanel.Main)
+      // V3 的「下一部」只挂在 TV 播放器上，精选页仍保持原五项。
+      PlayerControl.Next -> Unit
     }
     showControls()
   }
@@ -537,9 +708,57 @@ private fun FeaturedInlineFeed(
       focusState.focusedVideoKey = videos[target].bvid
       // 切条解除菜单钉住；信息层交给新片首帧回调重新亮起（不在这里隐藏，避免旧片信息残留两套时序）。
       menuOpen = false
+      // UIUX-02：切条清空内容入口状态，选集/UP数据不跨条污染，上下切条仍是核心交互。
+      contentRequestGeneration += 1
+      contentMetadata = null
+      episodeCidOverride = 0L
+      contentVideos = emptyList()
+      contentLoading = false
+      activePanel = PlayerPanel.None
     }
     if (delta > 0 && target >= videos.lastIndex - FeaturedLoadMoreFocusThreshold && !endReached) {
       onLoadMore()
+    }
+  }
+
+  // FIX-FEATURED-AUTOPAUSE：意外暂停自愈。
+  //
+  // 精选页有三处会调 pause：换片装载、三连面板打开、返回键退出播放态。后两处都该自动恢复，
+  // 但面板一旦被返回键/切条顶掉，配对的 resume 就丢了，画面永久停在那一帧——这就是主人说的
+  // 「刷着刷着莫名其妙自己暂停」。这里每秒查一次，只救「没有用户暂停标记」的那种：
+  // 用户按过的暂停（播放键/返回键）带标记，永远不会被自动拉回。
+  LaunchedEffect(playerHandle, playerHandle.player) {
+    while (true) {
+      delay(PauseWatchIntervalMs)
+      val player = playerHandle.player ?: continue
+      val state = player.playbackState
+      if (
+        player.playWhenReady ||
+          state == Player.STATE_IDLE ||
+          state == Player.STATE_ENDED ||
+          player.mediaItemCount == 0 ||
+          playerHandle.userPaused ||
+          // FIX-BG-PAUSE：退后台时播放器是被 AppBackgroundRelease 暂停的，
+          // 自愈不能把它当成「意外暂停」救回来，否则切走后仍在后台响。
+          !com.kirin.bilitv.core.app.AppBackgroundRelease.appForeground ||
+          tripleActions.menuVisible ||
+          activePanel != PlayerPanel.None ||
+          previewPositionMs != null
+      ) {
+        continue
+      }
+      // 再等一拍才动手：换片装载与面板收尾都在百毫秒级，等等能避免和正常链路抢播放键。
+      delay(PauseWatchConfirmMs)
+      if (player.playWhenReady || playerHandle.userPaused || tripleActions.menuVisible) {
+        continue
+      }
+      if (pauseWatchLogCount++ < PauseWatchLogLimit) {
+        android.util.Log.i(
+          FeaturedPauseLogTag,
+          "pause_auto_resume state=$state pos=${player.currentPosition} dur=${player.duration}",
+        )
+      }
+      player.play()
     }
   }
 
@@ -681,6 +900,20 @@ private fun FeaturedInlineFeed(
         // vc149：长按确认键弹三连菜单，短按确认键仍是播放/暂停——差别只在「松手时执行」。
         // vc151：焦点在控件行的点赞键上时，松手改为「短按点赞/取消点赞」，不再动播放。
         if (event.type == KeyEventType.KeyUp) {
+          // 长按菜单键 = 换一批推荐（短按仍是信息层开/关，见下方 KeyDown 只打标记）。
+          if (event.key == Key.Menu && menuHoldArmed) {
+            menuHoldArmed = false
+            val heldMs = SystemClock.elapsedRealtime() - menuHoldStartMs
+            if (heldMs >= FeaturedRefreshHoldMs) {
+              stateText = "已换一批推荐"
+              onRequestRefresh()
+            } else if (controlsVisible) {
+              hideControls()
+            } else {
+              showControls(stickyMenu = true)
+            }
+            return@onPreviewKeyEvent true
+          }
           if (isConfirmKey) {
             if (tripleActions.menuVisible) {
               confirmPressArmed = false
@@ -729,6 +962,13 @@ private fun FeaturedInlineFeed(
                     showControls()
                   }
                 }
+                // UIUX-02：内容入口的两个子面板，左键回内容入口；内容入口本身左键关层。
+                PlayerPanel.Episodes,
+                PlayerPanel.UpVideos -> {
+                  panelFocusIndex = 0
+                  activePanel = PlayerPanel.Content
+                  showControls()
+                }
                 else -> {
                   activePanel = PlayerPanel.None
                   showControls()
@@ -739,6 +979,7 @@ private fun FeaturedInlineFeed(
             Key.DirectionRight -> {
               when {
                 activePanel == PlayerPanel.Main -> activatePanelItem()
+                activePanel == PlayerPanel.Content -> activatePanelItem()
                 activePanel == PlayerPanel.Danmaku -> adjustPanelItem(1)
               }
               true
@@ -791,12 +1032,10 @@ private fun FeaturedInlineFeed(
         }
         when (event.key) {
           Key.Menu -> {
-            // C1：信息页打开时菜单键只负责关闭（不暂停）；信息页收起时才用菜单键钉住调出。
-            if (controlsVisible) {
-              hideControls()
-            } else {
-              showControls(stickyMenu = true)
-            }
+            // C1：信息页的开关改到「松手时」判定（见 KeyUp）——按下只记时刻，
+            // 这样长按菜单键可以被复用成「换一批推荐」，短按行为保持原样。
+            menuHoldArmed = true
+            menuHoldStartMs = SystemClock.elapsedRealtime()
             true
           }
           Key.DirectionUp -> {
@@ -877,7 +1116,9 @@ private fun FeaturedInlineFeed(
           Key.Enter -> {
             when {
               focusArea == FeaturedFocusArea.Control -> {
-                if (focusedControl == PlayerControl.Like) {
+                if (refreshControlFocused) {
+                  requestRefreshBatch()
+                } else if (focusedControl == PlayerControl.Like) {
                   // 点赞键同样支持长按开三连：按下先挂判定，松手执行短按点赞。
                   confirmPressArmed = true
                   tripleActions.onPressStart(armShortLike = true)
@@ -954,6 +1195,10 @@ private fun FeaturedInlineFeed(
           // 首帧即亮出标题信息层，之后交给 4s 自动隐藏；菜单键可钉住重看。
           onVideoStarted = { showControls(shortAuto = true) },
           qualityOverrideId = sessionQualityId,
+          // UIUX-02：内容入口选中分 P 后按该 cid 取流；切条时已清零。
+          episodeCidOverride = episodeCidOverride,
+          // 口味回流：这一条看了多久，切条/退出时交回 ViewModel 更新本地口味档案。
+          onWatchFeedback = onWatchFeedback,
         )
 
         // 弹幕：与全屏同一个 PlayerDanmakuLayer，开关沿用现有设置。
@@ -1116,10 +1361,13 @@ private fun FeaturedInlineFeed(
                   playing = playerHandle.isPlayingState.value,
                   liked = tripleActions.liked,
                   danmakuEnabled = danmakuSettings.enabled,
-                  speed = playbackSpeed,
-                  focusedControl = if (focusArea == FeaturedFocusArea.Control) focusedControl else null,
+                  focusedControl = if (focusArea == FeaturedFocusArea.Control && !refreshControlFocused) focusedControl else null,
                   chargeProgress = tripleActions.chargeProgress,
                   onActivate = { control -> activateControl(control) },
+                  // 精选特有：控件行第 6 位是可见的「换一批」键。
+                  showRefresh = true,
+                  refreshFocused = focusArea == FeaturedFocusArea.Control && refreshControlFocused,
+                  onRefresh = { requestRefreshBatch() },
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 if (abs(playbackSpeed - 1f) > SpeedMatchTolerance) {
@@ -1148,30 +1396,106 @@ private fun FeaturedInlineFeed(
         }
       }
 
-      // UIUX-01：精选与普通播放共用同一个设置面板组件、同一套面板操作；精选只展示三条播放设置。
-      if (activePanel != PlayerPanel.None) {
-        val playbackInfo = playerHandle.infoState.value
-        if (playbackInfo != null) {
-          PlayerSettingsPanel(
-            activePanel = activePanel,
-            focusedIndex = panelFocusIndex,
-            info = playbackInfo,
-            currentCodecText = "",
-            playbackSpeed = playbackSpeed,
-            danmakuSettings = danmakuSettings,
-            mainRows = FeaturedMainRows,
-            onRowClick = { index ->
-              panelFocusIndex = index
-              activatePanelItem()
-              showControls()
-            },
-            onRowAdjust = { index, delta ->
-              panelFocusIndex = index
-              adjustPanelItem(delta)
-              showControls()
-            },
-            modifier = Modifier.align(Alignment.CenterEnd),
-          )
+      // UIUX-02：内容入口面板（选集 / UP主视频）与设置面板分开；取流未回来也能打开。
+      if (activePanel == PlayerPanel.Content) {
+        PlayerSettingsPanel(
+          activePanel = PlayerPanel.Content,
+          focusedIndex = panelFocusIndex,
+          info = playerHandle.infoState.value,
+          currentCodecText = "",
+          playbackSpeed = playbackSpeed,
+          danmakuSettings = danmakuSettings,
+          mainRows = PlayerMainRow.Content,
+          onRowClick = { index ->
+            panelFocusIndex = index
+            activatePanelItem()
+            showControls()
+          },
+          onRowAdjust = null,
+          modifier = Modifier.align(Alignment.CenterEnd),
+        )
+      }
+      if (activePanel == PlayerPanel.Episodes) {
+        PlayerEpisodesPanel(
+          episodes = contentMetadata?.pages.orEmpty(),
+          currentCid = episodeCidOverride.takeIf { it > 0L }
+            ?: playerHandle.resolvedCidState.value,
+          focusedIndex = panelFocusIndex,
+          onEpisodeClick = { index ->
+            panelFocusIndex = index
+            activatePanelItem()
+            showControls()
+          },
+          modifier = Modifier.align(Alignment.CenterEnd),
+        )
+      }
+      if (activePanel == PlayerPanel.UpVideos) {
+        PlayerVideoListPanel(
+          titleRes = R.string.player_panel_up_videos,
+          request = currentVideo.toFeaturedPlaybackRequest(
+            cid = playerHandle.resolvedCidState.value.takeIf { it > 0L },
+          ),
+          videos = contentVideos,
+          loading = contentLoading,
+          focusedIndex = panelFocusIndex,
+          showUploaderHeader = false,
+          upVideoOrder = upVideoOrder,
+          upFollowed = false,
+          upFollowLoading = false,
+          onVideoClick = { index ->
+            panelFocusIndex = index
+            activatePanelItem()
+            showControls()
+          },
+          modifier = Modifier.align(Alignment.CenterEnd),
+        )
+      }
+
+      // FIX-UIUX03：子面板（画质 / 弹幕详细 / 倍速）原来只切 activePanel 却没有绘制分支，
+      // 按 OK 后整块空屏、方向键还被面板吞掉，看起来就是「弹幕详细设置进不去」。
+      // 现在与首页同源：Main / Quality / Danmaku / Speed 全部走同一个 PlayerSettingsPanel。
+      if (
+        activePanel == PlayerPanel.Main ||
+        activePanel == PlayerPanel.Quality ||
+        activePanel == PlayerPanel.Danmaku ||
+        activePanel == PlayerPanel.Speed
+      ) {
+        PlayerSettingsPanel(
+          activePanel = activePanel,
+          focusedIndex = panelFocusIndex,
+          info = playerHandle.infoState.value,
+          currentCodecText = "",
+          playbackSpeed = playbackSpeed,
+          danmakuSettings = danmakuSettings,
+          mainRows = FeaturedMainRows,
+          onRowClick = { index ->
+            panelFocusIndex = index
+            activatePanelItem()
+            showControls()
+          },
+          onRowAdjust = { index, delta ->
+            panelFocusIndex = index
+            adjustPanelItem(delta)
+            showControls()
+          },
+          modifier = Modifier.align(Alignment.CenterEnd),
+        )
+      }
+
+      // 右上角常驻时间：固定在信息层/面板之上绘制，不受控件显隐影响（主人要求精选也有时间）。
+      // 加一层低透明度圆角底，避免弹幕/亮画面把白色时间吃掉。
+      if (showClock) {
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(
+              top = BiliSizing.PlayerTopPadding,
+              end = BiliSizing.PlayerOverlayHorizontalPadding,
+            )
+            .background(color = BiliColors.OverlayMedium, shape = RoundedCornerShape(percent = 50))
+            .padding(horizontal = BiliSpacing.Md, vertical = BiliSpacing.Xs),
+        ) {
+          ClockOverlay(clockText = clockText)
         }
       }
 
@@ -1237,7 +1561,41 @@ private fun buildHintText(  completionBehavior: FeaturedCompletionBehavior,
 private const val FeaturedLoadMoreFocusThreshold = 2
 private const val FeaturedSeekStepMs = 10_000L
 
-/** 精选设置面板的一级列表：只保留三条播放设置，内容入口（选集/UP/相关）是普通播放的场景特权。 */
+/** 拖动加速诊断日志（只在每次进页面后的头几条打）。 */
+private const val SeekLogTag = "BiliTVNative:Seek"
+private const val SeekLogLimit = 40
+
+/** 意外暂停自愈：巡检间隔、二次确认间隔、日志上限。 */
+private const val PauseWatchIntervalMs = 1_000L
+private const val PauseWatchConfirmMs = 600L
+private const val PauseWatchLogLimit = 20
+private const val FeaturedPauseLogTag = "BiliTVNative:Featured"
+
+/** 菜单键长按判定：按住超过这个时长视为「换一批推荐」（短按仍是信息层开/关）。 */
+private const val FeaturedRefreshHoldMs = 500L
+
+/** 右上角时间的刷新节拍：只比对分钟键，5 秒轮询足够且几乎无开销。 */
+private const val ClockTickIntervalMs = 5_000L
+
+/** 精选首屏「陈旧」阈值：离开超过这个时长再进来就静默换一批（此前 ViewModel 一旦拉过就永不刷新）。 */
+private const val FeaturedAutoRefreshStaleMs = 5 * 60_000L
+
+/** UIUX-02：内容入口拉 metadata 用的最小请求，只带 bvid/cid，不动取流参数。 */
+private fun VideoSummary.toFeaturedPlaybackRequest(cid: Long?): PlaybackRequest {
+  return PlaybackRequest(
+    bvid = bvid,
+    cid = cid ?: 0L,
+    title = title,
+    ownerName = ownerName,
+    ownerFace = ownerFace,
+    ownerMid = ownerMid,
+    viewCount = view,
+    danmakuCount = danmaku,
+    pubdate = pubdate,
+  )
+}
+
+/** 精选设置面板的一级列表：只保留三条播放设置；选集 / UP主视频已移到第 4 个内容入口。 */
 private val FeaturedMainRows = PlayerMainRow.SettingsOnly
 
 /** 倍速角标：1.25X 这类值按两位小数内取整，与普通播放页的档位文案口径一致。 */

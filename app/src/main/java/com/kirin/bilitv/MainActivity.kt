@@ -48,10 +48,21 @@ class MainActivity : ComponentActivity() {
   }
 
   // T-30：回桌面/退后台时回收空闲播放器与封面位图缓存；有播放任务时内部直接跳过，不打断播放。
+  // FIX-BG-PAUSE：但「不打断播放」不等于「留在后台继续播」——切到别的应用后视频必须停。
+  // 先暂停所有正在播的，再走原来的回收流程（回收只看真空闲的，暂停后的播放器 state=READY 不会被收）。
   override fun onStop() {
     super.onStop()
     if (isChangingConfigurations) return
+    AppBackgroundRelease.markForeground(false)
+    runCatching { AppBackgroundRelease.pauseForBackground() }
     runCatching { AppBackgroundRelease.releaseOnBackground(applicationContext) }
+  }
+
+  // FIX-BG-PAUSE：回前台把上一步因退后台暂停的播放器恢复；用户自己按的暂停不在恢复之列。
+  override fun onStart() {
+    super.onStart()
+    AppBackgroundRelease.markForeground(true)
+    runCatching { AppBackgroundRelease.resumeFromBackground() }
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {

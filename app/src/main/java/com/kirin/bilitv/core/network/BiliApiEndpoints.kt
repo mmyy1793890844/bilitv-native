@@ -19,8 +19,13 @@ object BiliApiEndpoints {
   const val DynamicFeed = "$ApiBase/x/polymer/web-dynamic/v1/feed/all"
   const val HistoryCursor = "$ApiBase/x/web-interface/history/cursor"
   const val Search = "$ApiBase/x/web-interface/wbi/search/type"
+  const val SearchSquare = "$ApiBase/x/web-interface/search/square"
   const val SearchSuggest = "https://s.search.bilibili.com/main/suggest"
   const val PlayUrl = "$ApiBase/x/player/wbi/playurl"
+  // 2026-12-25：影视/番剧（PGC）剧集不能走上面的 UGC playurl——拿 PGC 剧集的 bvid/cid
+  // 调 /x/player/wbi/playurl 会返回 code=-404「啥都木有」（《冰雪奇缘》等动画电影全中）。
+  // PGC 剧集必须走这个端点，参数是 ep_id + cid，响应体包在 result 里（不是 data）。
+  const val PgcPlayUrl = "$ApiBase/pgc/player/web/playurl"
   const val PlayerVideoshot = "$ApiBase/x/player/videoshot"
   const val PlayerDanmaku = "$ApiBase/x/v1/dm/list.so"
   const val ArchiveRepliesMain = "$ApiBase/x/v2/reply/main"

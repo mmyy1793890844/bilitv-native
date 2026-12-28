@@ -109,6 +109,7 @@ internal fun SearchScreen(
   onRestoreFocusHandled: (Int) -> Unit,
   onMoveLeftToNav: () -> Boolean,
   onVideoSelected: (VideoSummary) -> Unit,
+  onPgcSeasonSelected: (com.kirin.bilitv.core.pgc.PgcSeasonCard) -> Unit = {},
   backInterceptor: PageBackInterceptor? = null,
 ) {
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
@@ -123,79 +124,122 @@ internal fun SearchScreen(
     return
   }
 
-  var returnFocusToKeyboard by remember { mutableStateOf(false) }
-  val screenFocusRequester = remember { FocusRequester() }
+  var keyboardOpen by remember { mutableStateOf(false) }
+  var returnFocusToHome by remember { mutableStateOf(false) }
 
-  LaunchedEffect(viewState.activeQuery, returnFocusToKeyboard) {
-    if (viewState.activeQuery == null && returnFocusToKeyboard) {
-      withFrameNanos { }
-      runCatching {
-        firstItemFocusRequester.requestFocus()
+  // V3：搜索页所有返回都注册到壳层——键盘弹层 → 关闭键盘；结果页 → 回搜索首页。
+  RegisterPageBackHandler(
+    interceptor = backInterceptor,
+    enabled = true,
+  ) {
+    when {
+      keyboardOpen -> {
+        keyboardOpen = false
+        returnFocusToHome = true
+        true
       }
-      returnFocusToKeyboard = false
+      viewState.activeQuery != null -> {
+        viewModel.backToKeyboard()
+        returnFocusToHome = true
+        true
+      }
+      else -> false
     }
   }
 
+  fun launchSearch(text: String) {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    focusState.clear()
+    viewModel.startSearch(trimmed)
+  }
+
   val query = viewState.activeQuery
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .focusRequester(screenFocusRequester)
-      .focusable(),
-  ) {
-    if (query == null) {
-      SearchKeyboardView(
-        searchText = viewState.searchText,
-        suggestions = viewState.suggestions,
-        searchHistory = viewState.searchHistory,
-        keyboardFocusRequester = firstItemFocusRequester,
-        onMoveLeftToNav = onMoveLeftToNav,
-        onTextChange = { nextText ->
-          viewModel.updateSearchText(nextText)
-        },
-        onClearSearchHistory = {
-          runCatching {
-            firstItemFocusRequester.requestFocus()
-          }
-          viewModel.clearSearchHistory()
-        },
-        onSearch = { text ->
-          val trimmed = text.trim()
-          if (trimmed.isNotEmpty()) {
-            runCatching {
-              screenFocusRequester.requestFocus()
+  Box(modifier = Modifier.fillMaxSize()) {
+    when {
+      keyboardOpen -> {
+        V3SearchKeyboardModal(
+          searchText = viewState.searchText,
+          suggestions = viewState.suggestions,
+          onSuggestionClick = { suggestion ->
+            keyboardOpen = false
+            launchSearch(suggestion)
+          },
+          onKey = { key ->
+            val current = viewState.searchText
+            if (current.length < 32) {
+              viewModel.updateSearchText(current + key)
             }
-            focusState.clear()
-            viewModel.startSearch(trimmed)
-          }
-        },
-      )
-    } else {
-      // FIX-BACK-01：结果页的返回 = 回键盘（与页面里原有的 onBackToKeyboard 同一动作），
-      // 注册到壳层，否则根预览会先吃掉 Back 并弹「再按一次退出APP」。
-      RegisterPageBackHandler(
-        interceptor = backInterceptor,
-        enabled = true,
-      ) {
-        viewModel.backToKeyboard()
-        returnFocusToKeyboard = true
-        true
+          },
+          onClear = { viewModel.updateSearchText("") },
+          onBackspace = {
+            val current = viewState.searchText
+            if (current.isNotEmpty()) {
+              viewModel.updateSearchText(current.dropLast(1))
+            }
+          },
+          onSearch = {
+            val text = viewState.searchText.trim()
+            if (text.isNotEmpty()) {
+              keyboardOpen = false
+              launchSearch(text)
+            }
+          },
+          onClose = {
+            keyboardOpen = false
+            returnFocusToHome = true
+          },
+        )
       }
-      SearchResultsView(
-        query = query,
-        viewModel = viewModel,
-        viewState = viewState,
-        focusState = focusState,
-        firstResultFocusRequester = firstItemFocusRequester,
-        restoreFocusRequestKey = restoreFocusRequestKey,
-        onRestoreFocusHandled = onRestoreFocusHandled,
-        onMoveLeftToNav = onMoveLeftToNav,
-        onBackToKeyboard = {
-          viewModel.backToKeyboard()
-          returnFocusToKeyboard = true
-        },
-        onVideoSelected = onVideoSelected,
-      )
+      query == null -> {
+        V3SearchHome(
+          viewState = viewState,
+          firstItemFocusRequester = firstItemFocusRequester,
+          onMoveLeftToNav = onMoveLeftToNav,
+          onOpenKeyboard = { keyboardOpen = true },
+          onClearText = { viewModel.updateSearchText("") },
+          onSearch = { launchSearch(it) },
+          onChipClick = { launchSearch(it) },
+          onRemoveHistory = { query ->
+            viewModel.removeSearchHistory(query)
+            // 删除后把焦点收回搜索框，避免被删掉的 × 节点失焦后掉到侧栏。
+            returnFocusToHome = true
+          },
+          onClearHistory = {
+            viewModel.clearSearchHistory()
+            returnFocusToHome = true
+          },
+          onOpenPgc = onPgcSeasonSelected,
+          restoreFocusRequested = returnFocusToHome,
+          onRestoreFocusHandled = { returnFocusToHome = false },
+        )
+      }
+      else -> {
+        V3SearchResults(
+          query = query,
+          viewState = viewState,
+          focusState = focusState,
+          firstResultFocusRequester = firstItemFocusRequester,
+          restoreFocusRequestKey = restoreFocusRequestKey,
+          onRestoreFocusHandled = onRestoreFocusHandled,
+          onMoveLeftToNav = onMoveLeftToNav,
+          onEditQuery = {
+            viewModel.backToKeyboard()
+            keyboardOpen = true
+            returnFocusToHome = false
+          },
+          onVideoSelected = onVideoSelected,
+          onOpenPgc = onPgcSeasonSelected,
+          onSelectOrder = { orderKey ->
+            if (orderKey != viewState.selectedOrderKey) {
+              focusState.resetForSortChange()
+              viewModel.selectOrder(orderKey)
+            }
+          },
+          onLoadMore = viewModel::loadNextPage,
+          onRetry = viewModel::retry,
+        )
+      }
     }
   }
 }

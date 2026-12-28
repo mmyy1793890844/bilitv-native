@@ -38,6 +38,7 @@ import com.kirin.bilitv.core.settings.AppSettings
 import com.kirin.bilitv.core.settings.AppVisualPerformanceMode
 import com.kirin.bilitv.core.settings.FeaturedCompletionBehavior
 import com.kirin.bilitv.core.settings.HomeThemeVariant
+import com.kirin.bilitv.core.settings.PlaybackAutoPlayMode
 import com.kirin.bilitv.ui.theme.BiliSizing
 import com.kirin.bilitv.ui.theme.BiliSpacing
 import com.kirin.bilitv.ui.theme.BiliTypography
@@ -64,8 +65,8 @@ fun SettingsScreen(
   onFeaturedCompletionBehaviorChange: (FeaturedCompletionBehavior) -> Unit,
   onAirJumpAssistantEnabledChange: (Boolean) -> Unit,
   onConfirmPlaybackExitChange: (Boolean) -> Unit,
-  onAutoPlayNextEpisodeChange: (Boolean) -> Unit,
-  onAutoPlayRelatedVideoChange: (Boolean) -> Unit,
+  onPlaybackAutoPlayModeChange: (PlaybackAutoPlayMode) -> Unit,
+  onCompletionCountdownSecondsChange: (Int) -> Unit,
   onAutoReturnHomeOnCompletionChange: (Boolean) -> Unit,
   onShowClockChange: (Boolean) -> Unit,
   onShowMiniProgressBarChange: (Boolean) -> Unit,
@@ -184,8 +185,8 @@ fun SettingsScreen(
         onFeaturedCompletionBehaviorChange = onFeaturedCompletionBehaviorChange,
         onAirJumpAssistantEnabledChange = onAirJumpAssistantEnabledChange,
         onConfirmPlaybackExitChange = onConfirmPlaybackExitChange,
-        onAutoPlayNextEpisodeChange = onAutoPlayNextEpisodeChange,
-        onAutoPlayRelatedVideoChange = onAutoPlayRelatedVideoChange,
+        onPlaybackAutoPlayModeChange = onPlaybackAutoPlayModeChange,
+        onCompletionCountdownSecondsChange = onCompletionCountdownSecondsChange,
         onAutoReturnHomeOnCompletionChange = onAutoReturnHomeOnCompletionChange,
         onShowClockChange = onShowClockChange,
         onShowMiniProgressBarChange = onShowMiniProgressBarChange,
@@ -236,8 +237,8 @@ private fun SettingsBehaviorColumn(
   onFeaturedCompletionBehaviorChange: (FeaturedCompletionBehavior) -> Unit,
   onAirJumpAssistantEnabledChange: (Boolean) -> Unit,
   onConfirmPlaybackExitChange: (Boolean) -> Unit,
-  onAutoPlayNextEpisodeChange: (Boolean) -> Unit,
-  onAutoPlayRelatedVideoChange: (Boolean) -> Unit,
+  onPlaybackAutoPlayModeChange: (PlaybackAutoPlayMode) -> Unit,
+  onCompletionCountdownSecondsChange: (Int) -> Unit,
   onAutoReturnHomeOnCompletionChange: (Boolean) -> Unit,
   onShowClockChange: (Boolean) -> Unit,
   onShowMiniProgressBarChange: (Boolean) -> Unit,
@@ -356,10 +357,12 @@ private fun SettingsBehaviorColumn(
       )
     }
     item(key = "auto-play-next-episode") {
-      SettingsToggleRow(
-        title = stringResource(R.string.settings_auto_play_next_episode_title),
-        description = stringResource(R.string.settings_auto_play_next_episode_description),
-        checked = settings.autoPlayNextEpisode,
+      val modeOptions = remember { PlaybackAutoPlayMode.entries.toList() }
+      val currentMode = settings.playbackAutoPlayMode
+      SettingsOptionRow(
+        title = stringResource(R.string.settings_autoplay_mode_title),
+        description = stringResource(R.string.settings_autoplay_mode_description),
+        value = currentMode.autoPlayModeLabel(),
         modifier = Modifier
           .focusRequester(focusRequesters.getValue(SettingsItemAutoPlayNextEpisode))
           .settingsBoundaryKeys(
@@ -368,14 +371,19 @@ private fun SettingsBehaviorColumn(
             onMoveLeftToNav = onMoveLeftToNav,
           ),
         onFocused = { onSettingFocused(SettingsItemAutoPlayNextEpisode) },
-        onCheckedChange = onAutoPlayNextEpisodeChange,
+        onClick = {
+          val currentIndex = modeOptions.indexOf(currentMode).takeIf { it >= 0 } ?: 0
+          onPlaybackAutoPlayModeChange(modeOptions[(currentIndex + 1) % modeOptions.size])
+        },
       )
     }
     item(key = "auto-play-related-video") {
-      SettingsToggleRow(
-        title = stringResource(R.string.settings_auto_play_related_video_title),
-        description = stringResource(R.string.settings_auto_play_related_video_description),
-        checked = settings.autoPlayRelatedVideo,
+      val countdownOptions = listOf(5, 10, 15)
+      val currentSeconds = settings.completionCountdownSeconds.takeIf { it in countdownOptions } ?: 5
+      SettingsOptionRow(
+        title = stringResource(R.string.settings_autoplay_countdown_title),
+        description = stringResource(R.string.settings_autoplay_countdown_description),
+        value = completionCountdownLabel(currentSeconds),
         modifier = Modifier
           .focusRequester(focusRequesters.getValue(SettingsItemAutoPlayRelatedVideo))
           .settingsBoundaryKeys(
@@ -384,7 +392,10 @@ private fun SettingsBehaviorColumn(
             onMoveLeftToNav = onMoveLeftToNav,
           ),
         onFocused = { onSettingFocused(SettingsItemAutoPlayRelatedVideo) },
-        onCheckedChange = onAutoPlayRelatedVideoChange,
+        onClick = {
+          val currentIndex = countdownOptions.indexOf(currentSeconds).takeIf { it >= 0 } ?: 1
+          onCompletionCountdownSecondsChange(countdownOptions[(currentIndex + 1) % countdownOptions.size])
+        },
       )
     }
     item(key = "auto-return-home-on-completion") {

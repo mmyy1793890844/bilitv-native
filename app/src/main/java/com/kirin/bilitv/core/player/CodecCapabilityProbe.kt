@@ -10,6 +10,10 @@ data class CodecCapability(
   val supportsH264: Boolean,
   val supportsH265: Boolean,
   val supportsAv1: Boolean,
+  val supportsDolbyVision: Boolean = false,
+  val supportsAc3: Boolean = false,
+  val supportsEac3: Boolean = false,
+  val supportsFlac: Boolean = false,
 ) {
   fun supports(preference: PlaybackCodecPreference): Boolean {
     return when (preference) {
@@ -27,37 +31,51 @@ class CodecCapabilityProbe {
   @Synchronized
   fun probe(): CodecCapability {
     cached?.let { return it }
-    val mimeTypes = decoderMimeTypes()
+    val decoderInfos = decoderInfos()
+    val hardwareVideoMimeTypes = decoderInfos.asSequence()
+      .filter(::isHardwareDecoderInfo)
+      .filter { info -> info.supportedTypes.any { type -> type.startsWith("video/", ignoreCase = true) } }
+      .flatMap { info -> info.supportedTypes.asSequence() }
+      .map(String::lowercase)
+      .toSet()
+    // 音频解码不要求硬件：本机 FLAC 是 c2.android.flac.decoder 软解，硬过滤会把 FLAC 误判成不支持。
+    val allDecoderMimeTypes = decoderInfos.asSequence()
+      .flatMap { info -> info.supportedTypes.asSequence() }
+      .map(String::lowercase)
+      .toSet()
     val capability = CodecCapability(
-      supportsH264 = "video/avc" in mimeTypes,
-      supportsH265 = "video/hevc" in mimeTypes,
-      supportsAv1 = "video/av01" in mimeTypes,
+      supportsH264 = "video/avc" in hardwareVideoMimeTypes,
+      supportsH265 = "video/hevc" in hardwareVideoMimeTypes,
+      supportsAv1 = "video/av01" in hardwareVideoMimeTypes,
+      supportsDolbyVision = "video/dolby-vision" in hardwareVideoMimeTypes ||
+        "video/dolby-vision" in allDecoderMimeTypes,
+      supportsAc3 = allDecoderMimeTypes.any { mime -> mime == "audio/ac3" || mime.startsWith("audio/ac3-") },
+      supportsEac3 = allDecoderMimeTypes.any { mime -> mime == "audio/eac3" || mime.startsWith("audio/eac3-") },
+      supportsFlac = "audio/flac" in allDecoderMimeTypes,
     )
     Log.i(
       LogTag,
-      "Hardware codecs h264=${capability.supportsH264} h265=${capability.supportsH265} av1=${capability.supportsAv1}",
+      "Hardware codecs h264=${capability.supportsH264} h265=${capability.supportsH265} av1=${capability.supportsAv1} " +
+        "dolbyVision=${capability.supportsDolbyVision} ac3=${capability.supportsAc3} eac3=${capability.supportsEac3} flac=${capability.supportsFlac}",
     )
     cached = capability
     return capability
   }
 
-  private fun decoderMimeTypes(): Set<String> {
-    val codecInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-      MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.asSequence()
+  private fun decoderInfos(): List<MediaCodecInfo> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+      MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        .filterNot(MediaCodecInfo::isEncoder)
     } else {
       @Suppress("DEPRECATION")
-      (0 until MediaCodecList.getCodecCount()).asSequence().map { index ->
-        @Suppress("DEPRECATION")
-        MediaCodecList.getCodecInfoAt(index)
-      }
+      (0 until MediaCodecList.getCodecCount()).asSequence()
+        .map { index ->
+          @Suppress("DEPRECATION")
+          MediaCodecList.getCodecInfoAt(index)
+        }
+        .filterNot(MediaCodecInfo::isEncoder)
+        .toList()
     }
-
-    return codecInfos
-      .filterNot(MediaCodecInfo::isEncoder)
-      .filter(::isHardwareDecoderInfo)
-      .flatMap { info -> info.supportedTypes.asSequence() }
-      .map(String::lowercase)
-      .toSet()
   }
 
   private fun isHardwareDecoderInfo(info: MediaCodecInfo): Boolean {

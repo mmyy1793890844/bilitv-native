@@ -179,6 +179,8 @@ object BiliSizing {
   const val SettingsHomeSectionColumns = 4
   // BT-UPDATE-01 内建更新面板
   val SettingsUpdatePanelWidth = 640.dp
+  val PgcVersionPanelWidth = 520.dp
+  val PgcVersionOptionHeight = 58.dp
   val SettingsUpdateProgressHeight = 6.dp
   val SettingsUpdateButtonHeight = 52.dp
   val SettingsUpdateButtonWidth = 160.dp
@@ -496,4 +498,29 @@ object BiliSkeleton {
   const val TitleLongWidthFraction = 0.92f
   const val TitleShortWidthFraction = 0.68f
   const val MetaWidthFraction = 0.46f
+}
+
+/** UI 改版原型 v3 的统一设计 token（深色底 + 粉紫玻璃 + 粉 #FB7299）。 */
+object V3Colors {
+  val Pink = Color(0xFFFB7299)
+  val PinkSoft = Color(0xFFFFA8C4)
+  val PinkGlow = Color(0x40FB7299)
+  val BgTop = Color(0xFF07060A)
+  val BgBottom = Color(0xFF0D0910)
+  val Panel = Color(0xB8211522)
+  val PanelStrong = Color(0xE01A111D)
+  val PanelSoft = Color(0x99271A28)
+  val PanelBorder = Color(0x1FFFFFFF)
+  val PanelBorderStrong = Color(0x33FFFFFF)
+  val Card = Color(0xCC1C121D)
+  val CardFocused = Color(0xE62E1E30)
+  val TextPrimary = Color(0xFFF6F1F5)
+  val TextSecondary = Color(0xFFA99CA7)
+  val TextTertiary = Color(0xFF7D707C)
+  val Gold = Color(0xFFFFC46B)
+  val Green = Color(0xFF65DDA3)
+  val Blue = Color(0xFF77C8FF)
+  val Chip = Color(0x26FFFFFF)
+  val ChipSelected = Color(0xFFFB7299)
+  val PinkGradient = listOf(Color(0xFFFFA8C4), Color(0xFFFB7299))
 }

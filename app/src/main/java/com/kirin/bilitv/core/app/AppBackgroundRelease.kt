@@ -18,7 +18,13 @@ import kotlinx.coroutines.flow.StateFlow
  *   避免恢复前台时拿着已 release 的实例（黑屏/闪退）。
  */
 object AppBackgroundRelease {
-  private class Entry(val player: ExoPlayer, val isIdle: () -> Boolean)
+  private class Entry(val player: ExoPlayer, val isIdle: () -> Boolean) {
+    /**
+     * FIX-BG-PAUSE：这条播放器是被「退到后台」暂停的（不是用户主动暂停）。
+     * 只有这种情况回前台才自动恢复；用户自己按的暂停不清零，他回来还得自己按播放。
+     */
+    var pausedForBackground: Boolean = false
+  }
 
   private val lock = Any()
   private val activeOwners = mutableSetOf<String>()
@@ -28,6 +34,18 @@ object AppBackgroundRelease {
   /** 播放器被回收后自增，播放器持有方用它作为 remember key 重建。 */
   val generation: StateFlow<Int> = _generation
 
+  /**
+   * FIX-BG-PAUSE：应用是否在前台。精选页的「意外暂停自愈」每秒巡检一次，若不看这个标志，
+   * 它会把退后台刚暂停的播放器又 play() 回来，后台播放就治不住。
+   */
+  @Volatile
+  var appForeground: Boolean = true
+    private set
+
+  fun markForeground(foreground: Boolean) {
+    appForeground = foreground
+  }
+
   /** 声明某块界面当前是否有播放任务。同一 owner 多次调用按最后一次为准。 */
   fun setOwnerActive(owner: String, active: Boolean) {
     synchronized(lock) {
@@ -36,6 +54,42 @@ object AppBackgroundRelease {
   }
 
   fun hasActivePlayback(): Boolean = synchronized(lock) { activeOwners.isNotEmpty() }
+
+  /**
+   * FIX-BG-PAUSE：退到后台时暂停所有正在播的播放器。
+   *
+   * 旧行为是「有播放任务就整体跳过」，于是切到别的应用后视频继续在后台放（有声音、占带宽、
+   * 还占解码器）。主人明确要求：切走就停。这里只暂停 playWhenReady=true 的，
+   * 并记下来，回前台由 [resumeFromBackground] 恢复；用户自己按的暂停不记，不会被误解救回。
+   */
+  fun pauseForBackground(): Int {
+    val targets = synchronized(lock) {
+      entries.filter { entry -> runCatching { entry.player.playWhenReady }.getOrDefault(false) }
+    }
+    var paused = 0
+    for (entry in targets) {
+      runCatching {
+        entry.player.pause()
+        entry.pausedForBackground = true
+        paused += 1
+      }
+    }
+    return paused
+  }
+
+  /** 回前台时恢复上一步被 [pauseForBackground] 暂停的播放器。返回恢复数量。 */
+  fun resumeFromBackground(): Int {
+    val targets = synchronized(lock) { entries.filter { it.pausedForBackground } }
+    var resumed = 0
+    for (entry in targets) {
+      runCatching {
+        entry.pausedForBackground = false
+        entry.player.play()
+        resumed += 1
+      }
+    }
+    return resumed
+  }
 
   /** 注册一个可回收的播放器，返回注销句柄（Composable onDispose 里调）。 */
   fun registerPlayer(player: ExoPlayer, isIdle: () -> Boolean): () -> Unit {
@@ -57,7 +111,13 @@ object AppBackgroundRelease {
       return ReleaseResult(releasedPlayers = 0, clearedImageCache = false, skippedForPlayback = true)
     }
     val idle = synchronized(lock) {
-      val targets = entries.filter { entry -> runCatching { entry.isIdle() }.getOrDefault(true) }
+      val targets = entries.filter { entry ->
+        // FIX-BGRELEASE-PLAYING：owner 集合是 500ms 轮询同步的，onStop 恰好卡在轮询间隙时
+        // 会把「正在播」误判成空闲，release + generation 自增 = 播放器被重建 = 用户看到
+        // 「什么都没做视频自己停住/重头再来」。这里再按 playWhenReady 兜一道，只回收真没任务的。
+        val notPlaying = runCatching { !entry.player.playWhenReady }.getOrDefault(false)
+        notPlaying && runCatching { entry.isIdle() }.getOrDefault(true)
+      }
       entries.removeAll(targets)
       targets
     }
@@ -92,6 +152,8 @@ object AppBackgroundRelease {
 
 /** 播放器是否处于「没有任何媒体任务」的状态，可安全回收。 */
 internal fun ExoPlayer.isIdleForBackgroundRelease(): Boolean {
+  // playWhenReady=true 说明有播放意图，即便短暂 IDLE（换源/缓冲重启）也不能当空闲回收。
+  if (playWhenReady) return false
   return mediaItemCount == 0 || playbackState == Player.STATE_IDLE
 }
 

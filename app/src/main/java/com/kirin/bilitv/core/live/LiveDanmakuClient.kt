@@ -12,7 +12,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,6 +38,18 @@ internal data class LiveDanmakuTarget(
   val host: String,
   val hostIndex: Int,
   val usePlain: Boolean,
+)
+
+/** 自动重连要复用同一组 token/host，换房间时必须整组替换。 */
+private data class LiveDanmakuConnectArgs(
+  val hosts: List<String>,
+  val port: Int,
+  val plainPort: Int,
+  val token: String,
+  val roomId: Long,
+  val uid: Long,
+  /** danmu_info 下发的 token 与请求时的登录会话绑定，握手必须带上同一份 Cookie。 */
+  val cookie: String?,
 )
 
 /** Deterministic WSS -> WS -> next-host fallback. A null next target is the terminal state. */
@@ -82,25 +97,80 @@ class LiveDanmakuClient(
   private val onStateChanged: (LiveDanmakuState) -> Unit = {},
 ) {
   private val client = OkHttpClient.Builder()
+    // FIX-LIVE-DANMAKU2：B 站 comet 节点在 ALPN 里声明支持 h2，OkHttp 默认会协商到 h2，
+    // 而 WebSocket 握手（Connection: Upgrade）在 h2 里是非法的——对端收到请求就直接断，
+    // 真机表现为「101 都看不到、立刻 EOFException」且无 HTTP 状态码。锁死 HTTP/1.1 才走得到 101。
+    .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
     .connectTimeout(ConnectTimeoutSeconds, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS)
     .retryOnConnectionFailure(true)
     // vc144：comet 的 AAAA 记录在这台电视上会「升级 101 成功后立刻被断」，优先走 IPv4。
+    // FIX-LIVE-DANMAKU：真机日志出现过 Unable to resolve host "*.chat.bilibili.com"，
+    // 系统 DNS 拿不到 IPv4 时改走 DoH，不能让整场直播直接没弹幕。
     .dns(object : okhttp3.Dns {
       override fun lookup(hostname: String): List<java.net.InetAddress> {
-        val all = okhttp3.Dns.SYSTEM.lookup(hostname)
-        val v4 = all.filter { address -> address is java.net.Inet4Address }
-        return if (v4.isNotEmpty()) v4 else all
+        val all = runCatching { okhttp3.Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
+        val v4 = all.filterIsInstance<java.net.Inet4Address>()
+        if (v4.isNotEmpty()) return v4
+        val fallback = resolveViaDoh(hostname)
+        return if (fallback.isNotEmpty()) fallback else all
       }
     })
     .build()
 
+  // DoH 本身固定打阿里公共 DNS 的 IP，避免兜底解析又依赖同一套坏掉的系统 DNS。
+  private val dohClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+      .connectTimeout(DohTimeoutSeconds, TimeUnit.SECONDS)
+      .readTimeout(DohTimeoutSeconds, TimeUnit.SECONDS)
+      .dns(object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+          return if (hostname == DohHost) {
+            listOf(java.net.InetAddress.getByName(DohBootstrapIp))
+          } else {
+            okhttp3.Dns.SYSTEM.lookup(hostname)
+          }
+        }
+      })
+      .build()
+  }
+
+  private fun resolveViaDoh(hostname: String): List<java.net.InetAddress> {
+    return runCatching {
+      val url = "https://$DohHost/dns-query?name=$hostname&type=A"
+      val request = Request.Builder().url(url).header("accept", "application/dns-json").build()
+      dohClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          emptyList()
+        } else {
+          val root = Json.parseToJsonElement(response.body?.string().orEmpty()) as? JsonObject
+          val answers = root?.get("Answer") as? JsonArray
+          answers?.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val address = obj["data"]?.jsonPrimitive?.content.orEmpty()
+            runCatching { java.net.InetAddress.getByName(address) }.getOrNull()
+              ?.takeIf { it is java.net.Inet4Address }
+          }.orEmpty()
+        }
+      }
+    }.onFailure { error ->
+      Log.w(LogTag, "danmaku_doh_failed host=$hostname msg=${error.message}")
+    }.getOrDefault(emptyList())
+  }
+
   private var socket: WebSocket? = null
   private var heartbeatJob: Job? = null
   private var retryJob: Job? = null
+  private var autoReconnectJob: Job? = null
+  private var reconnectAttempts = 0
+  private var lastConnectArgs: LiveDanmakuConnectArgs? = null
   private val stateLock = Any()
   @Volatile private var closedByCaller = false
   private val generation = LiveDanmakuGeneration()
+  /** 诊断日志预算：每次连接重置，只打前若干帧/包体，用完即静音。 */
+  private val frameLogBudget = java.util.concurrent.atomic.AtomicInteger(0)
+  private val bodyLogBudget = java.util.concurrent.atomic.AtomicInteger(0)
+  private val skipLogBudget = java.util.concurrent.atomic.AtomicInteger(0)
   private var retryPolicy = LiveDanmakuRetryPolicy(emptyList())
   private var attempts = 0
 
@@ -111,10 +181,15 @@ class LiveDanmakuClient(
     token: String,
     roomId: Long,
     uid: Long = 0L,
+    cookie: String? = null,
+    automatic: Boolean = false,
   ): Unit = synchronized(stateLock) {
     disconnect()
     closedByCaller = false
     attempts = 0
+    // 自动重连保留退避档位；用户重新进房/开关弹幕才从头算。
+    if (!automatic) reconnectAttempts = 0
+    lastConnectArgs = LiveDanmakuConnectArgs(hosts, port, plainPort, token, roomId, uid, cookie)
     retryPolicy = LiveDanmakuRetryPolicy(hosts)
     val initial = retryPolicy.initialTarget()
     if (initial == null) {
@@ -122,12 +197,14 @@ class LiveDanmakuClient(
       return
     }
     emitState(generation.token(), LiveDanmakuState.Connecting)
-    open(initial, port, plainPort, token, roomId, uid)
+    open(initial, port, plainPort, token, roomId, uid, cookie)
   }
 
   fun disconnect(): Unit = synchronized(stateLock) {
     closedByCaller = true
     generation.next() // Invalidate socket callbacks and delayed retries before closing the old socket.
+    autoReconnectJob?.cancel()
+    autoReconnectJob = null
     retryJob?.cancel()
     retryJob = null
     heartbeatJob?.cancel()
@@ -144,8 +221,19 @@ class LiveDanmakuClient(
     onStateChanged(state)
   }
 
-  private fun open(target: LiveDanmakuTarget, port: Int, plainPort: Int, token: String, roomId: Long, uid: Long): Unit = synchronized(stateLock) {
+  private fun open(
+    target: LiveDanmakuTarget,
+    port: Int,
+    plainPort: Int,
+    token: String,
+    roomId: Long,
+    uid: Long,
+    cookie: String?,
+  ): Unit = synchronized(stateLock) {
     if (closedByCaller) return
+    frameLogBudget.set(0)
+    bodyLogBudget.set(0)
+    skipLogBudget.set(0)
     val ticket = generation.next() // Every socket, not only every room, gets its own generation.
     val url = if (target.usePlain) {
       "ws://${target.host}:$plainPort/sub"
@@ -154,12 +242,14 @@ class LiveDanmakuClient(
     } else {
       "wss://${target.host}:$port/sub"
     }
-    val request = Request.Builder()
+    val requestBuilder = Request.Builder()
       .url(url)
       .header("Origin", "https://live.bilibili.com")
       .header("Referer", "https://live.bilibili.com/")
       .header("User-Agent", BrowserUserAgent)
-      .build()
+    // FIX-LIVE-DANMAKU：登录态下 token 与会话绑定，裸握手会被服务端 101 后立刻 EOF（真机实测）。
+    cookie?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("Cookie", it) }
+    val request = requestBuilder.build()
     socket = client.newWebSocket(
       request,
       object : WebSocketListener() {
@@ -207,7 +297,7 @@ class LiveDanmakuClient(
             if (heartbeatJob === localHeartbeat) heartbeatJob = null
           }
           Log.e(LogTag, "danmaku_failed msg=${throwable.message} code=${response?.code} generation=$ticket")
-          retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, throwable.javaClass.simpleName)
+          retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, cookie, throwable.javaClass.simpleName)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -218,7 +308,7 @@ class LiveDanmakuClient(
           }
           Log.i(LogTag, "danmaku_closed code=$code reason=$reason generation=$ticket")
           // A server-side close, including 1000, is terminal for this socket and must not leave UI Connected.
-          retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, "close_$code")
+          retryOrGiveUp(ticket, target, port, plainPort, token, roomId, uid, cookie, "close_$code")
         }
       },
     )
@@ -232,6 +322,7 @@ class LiveDanmakuClient(
     token: String,
     roomId: Long,
     uid: Long,
+    cookie: String?,
     reason: String,
   ): Unit = synchronized(stateLock) {
     if (!isCurrent(ticket)) return
@@ -251,7 +342,7 @@ class LiveDanmakuClient(
     emitState(ticket, LiveDanmakuState.Connecting)
     retryJob = scope.launch {
       delay(delayMs)
-      if (isCurrent(ticket)) open(next, port, plainPort, token, roomId, uid)
+      if (isCurrent(ticket)) open(next, port, plainPort, token, roomId, uid, cookie)
     }
   }
 
@@ -267,6 +358,34 @@ class LiveDanmakuClient(
     Log.e(LogTag, "danmaku_unavailable reason=$reason attempts=$attempts generation=$ticket")
     Log.i(LogTag, "danmaku_state state=${LiveDanmakuState.Unavailable} generation=$ticket")
     onStateChanged(LiveDanmakuState.Unavailable)
+    // FIX-LIVE-DANMAKU：上游偶发 EOF 后原来永久置灰，用户只能手动关开；改成自动退避重连。
+    scheduleAutoReconnect()
+  }
+
+  /** 单次 EOF / DNS 抖动不该让整场直播一直没弹幕；10s→20s→40s→80s 封顶后持续重试。 */
+  private fun scheduleAutoReconnect(): Unit = synchronized(stateLock) {
+    if (closedByCaller) return
+    val args = lastConnectArgs ?: return
+    autoReconnectJob?.cancel()
+    val attempt = reconnectAttempts
+    reconnectAttempts += 1
+    val delayMs = minOf(AutoReconnectMaxMs, AutoReconnectBaseMs * (1L shl minOf(attempt, 3)))
+    Log.i(LogTag, "danmaku_auto_reconnect delayMs=$delayMs attempt=${attempt + 1}")
+    autoReconnectJob = scope.launch {
+      delay(delayMs)
+      if (!closedByCaller) {
+        connect(
+          hosts = args.hosts,
+          port = args.port,
+          plainPort = args.plainPort,
+          token = args.token,
+          roomId = args.roomId,
+          uid = args.uid,
+          cookie = args.cookie,
+          automatic = true,
+        )
+      }
+    }
   }
 
   private fun authBody(roomId: Long, uid: Long, token: String): String {
@@ -289,6 +408,13 @@ class LiveDanmakuClient(
       if (total <= 0 || offset + total > bytes.size || headerLength < HeaderLength) return
       val body = bytes.copyOfRange(offset + headerLength, offset + total)
       offset += total
+      // 诊断用：只打前若干帧，避免刷屏。定位「已连接但收不到消息」时看这行就知道有没有帧回来。
+      if (frameLogBudget.getAndIncrement() < FrameLogLimit) {
+        Log.i(
+          LogTag,
+          "danmaku_frame total=$total header=$headerLength proto=$protocol op=$operation len=${body.size}",
+        )
+      }
       when (protocol) {
         // 0 与 1 都是明文 JSON（实测两种都会出现）。
         ProtoPlain, ProtoRaw -> if (operation == OpNotification) parseMessages(body, ticket)
@@ -308,20 +434,66 @@ class LiveDanmakuClient(
 
   private fun parseMessages(body: ByteArray, ticket: Long) {
     val text = body.decodeToString()
-    if (!text.contains("DANMU_MSG")) return
-    val array = runCatching { json.parseToJsonElement(text) as? JsonArray }.getOrNull() ?: return
-    array.forEach { element ->
+    if (!text.contains("DANMU_MSG")) {
+      if (bodyLogBudget.getAndIncrement() < BodyLogLimit) {
+        Log.i(LogTag, "danmaku_body_no_danmu len=${body.size} head=${text.take(BodyLogHead)}")
+      }
+      return
+    }
+    // FIX-LIVE-DANMAKU4：解压后的 body 通常是「多个 JSON 对象首尾相接」，不是 JSON 数组。
+    // 旧实现直接 parseToJsonElement(text) as? JsonArray，遇到串联对象必然解析失败，
+    // 结果就是 auth code=0 已连接、界面却永远「等待消息」。
+    val raw = text.trim()
+    val elements: List<JsonElement> = if (raw.startsWith("[")) {
+      runCatching { json.parseToJsonElement(raw) as? JsonArray }.getOrNull()?.toList().orEmpty()
+    } else {
+      splitJsonObjects(raw).mapNotNull { chunk ->
+        runCatching { json.parseToJsonElement(chunk) as? JsonObject }.getOrNull()
+      }
+    }
+    var matched = 0
+    val cmds = ArrayList<String>()
+    fun logSkip(reason: String, command: String, detail: String) {
+      if (skipLogBudget.getAndIncrement() < SkipLogLimit) {
+        Log.i(LogTag, "danmaku_skip reason=$reason cmd=$command detail=${detail.take(SkipDetailLimit)}")
+      }
+    }
+    elements.forEach { element ->
       val message = element as? JsonObject ?: return@forEach
       val command = message["cmd"]?.jsonPrimitive?.content.orEmpty()
-      if (!command.startsWith("DANMU_MSG")) return@forEach
-      val info = message["info"] as? JsonArray ?: return@forEach
-      val content = ((info.getOrNull(1) as? JsonArray)?.getOrNull(0))
-        ?.let { element -> runCatching { element.jsonPrimitive.content }.getOrNull() }
-        .orEmpty()
-      if (content.isBlank() || !isCurrent(ticket)) return@forEach
-      val userName = ((info.getOrNull(2) as? JsonArray)?.getOrNull(1))
-        ?.let { element -> runCatching { element.jsonPrimitive.content }.getOrNull() }
-        .orEmpty()
+      if (cmds.size < CmdSummaryLimit) cmds.add(command)
+      // 普通弹幕的 cmd 常带长尾（DANMU_MSG:4:0:2:2:2:0），startsWith 会漏；contains 更稳。
+      if (!command.contains("DANMU_MSG")) return@forEach
+      val info = message["info"] as? JsonArray
+      if (info == null) {
+        logSkip("no_info", command, "keys=" + message.keys.joinToString(","))
+        return@forEach
+      }
+      val textNode = info.getOrNull(1)
+      // FIX-LIVE-DANMAKU5：B 站现行 DANMU_MSG 的 info[1] 直接就是弹幕文本（JsonPrimitive），
+      // 旧格式才是 [文本, ...] 数组。只认数组会把所有弹幕当空文本丢掉——1.0.94 真机日志实锤：
+      // danmaku_skip reason=blank_text cmd=DANMU_MSG detail=info1="不得不品的一环"。
+      val content = when (textNode) {
+        is JsonArray -> (textNode.getOrNull(0))
+          ?.let { node -> runCatching { node.jsonPrimitive.content }.getOrNull() }
+          .orEmpty()
+        null, is JsonNull -> ""
+        else -> runCatching { textNode.jsonPrimitive.content }.getOrNull().orEmpty()
+      }
+      if (content.isBlank()) {
+        logSkip("blank_text", command, "info1=$textNode")
+        return@forEach
+      }
+      if (!isCurrent(ticket)) return@forEach
+      matched += 1
+      val userName = when (val user = info.getOrNull(2)) {
+        // 旧格式 info[2] = [uid, 用户名, ...]；新格式可能是对象 {"uname":...}。
+        is JsonArray -> (user.getOrNull(1))
+          ?.let { node -> runCatching { node.jsonPrimitive.content }.getOrNull() }
+          .orEmpty()
+        is JsonObject -> (user["uname"] as? JsonPrimitive)?.content.orEmpty()
+        else -> ""
+      }
       onDanmaku(
         LiveDanmakuMessage(
           text = content,
@@ -330,6 +502,47 @@ class LiveDanmakuClient(
         ),
       )
     }
+    if (bodyLogBudget.getAndIncrement() < BodyLogLimit) {
+      Log.i(
+        LogTag,
+        "danmaku_body len=${body.size} objects=${elements.size} matched=$matched cmds=${cmds.joinToString("|")}",
+      )
+    }
+  }
+
+  /** 把「{...}{...}{...}」按括号深度切成独立对象；字符串里的括号与转义不影响切分。 */
+  private fun splitJsonObjects(text: String): List<String> {
+    val out = ArrayList<String>()
+    var depth = 0
+    var inString = false
+    var escaped = false
+    var start = -1
+    for (index in text.indices) {
+      val ch = text[index]
+      if (inString) {
+        when {
+          escaped -> escaped = false
+          ch == '\\' -> escaped = true
+          ch == '"' -> inString = false
+        }
+        continue
+      }
+      when (ch) {
+        '"' -> inString = true
+        '{' -> {
+          if (depth == 0) start = index
+          depth += 1
+        }
+        '}' -> {
+          depth -= 1
+          if (depth == 0 && start >= 0) {
+            out.add(text.substring(start, index + 1))
+            start = -1
+          }
+        }
+      }
+    }
+    return out
   }
 
   private fun pack(op: Int, body: String, protocol: Int = ProtoPlain): ByteArray {
@@ -405,10 +618,21 @@ class LiveDanmakuClient(
     const val ConnectTimeoutSeconds = 15L
     const val InflateChunkSize = 16 * 1024
     const val AuthReplyLogLimit = 160
+    const val FrameLogLimit = 300
+    const val BodyLogLimit = 80
+    const val SkipLogLimit = 40
+    const val SkipDetailLimit = 220
+    const val CmdSummaryLimit = 8
+    const val BodyLogHead = 160
     const val BrowserUserAgent =
       "Mozilla/5.0 (Linux; Android 14; Smart TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
     const val ProtocolRetryBackoffMs = 1_000L
     const val NodeRetryBackoffMs = 1_000L
+    const val DohHost = "dns.alidns.com"
+    const val DohBootstrapIp = "223.5.5.5"
+    const val DohTimeoutSeconds = 5L
+    const val AutoReconnectBaseMs = 10_000L
+    const val AutoReconnectMaxMs = 80_000L
     val json = Json { ignoreUnknownKeys = true; isLenient = true }
   }
 }

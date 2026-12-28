@@ -619,13 +619,16 @@ private fun StandardCoverMetadata(video: VideoSummary, modifier: Modifier = Modi
       modifier = Modifier.weight(1f),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      VideoMetric(
-        iconRes = R.drawable.ic_video_play_count,
-        contentDescription = stringResource(R.string.video_play_count_content_description),
-        text = video.view.formatCompactCountText(),
-      )
+      // 2026-11-28：影视（PGC）条目没有播放量/时长，别在角标上硬写「0」和「00:00」。
+      if (video.view > 0) {
+        VideoMetric(
+          iconRes = R.drawable.ic_video_play_count,
+          contentDescription = stringResource(R.string.video_play_count_content_description),
+          text = video.view.formatCompactCountText(),
+        )
+      }
       if (video.danmaku > 0) {
-        Spacer(modifier = Modifier.width(BiliSpacing.Sm))
+        if (video.view > 0) Spacer(modifier = Modifier.width(BiliSpacing.Sm))
         VideoMetric(
           iconRes = R.drawable.ic_video_danmaku_count,
           contentDescription = stringResource(R.string.video_danmaku_count_content_description),
@@ -633,14 +636,16 @@ private fun StandardCoverMetadata(video: VideoSummary, modifier: Modifier = Modi
         )
       }
     }
-    Text(
-      text = video.durationText(),
-      color = homeColors.textPrimary,
-      fontSize = BiliTypography.CardOverlay,
-      lineHeight = BiliTypography.CardOverlayLineHeight,
-      fontWeight = FontWeight.Bold,
-      maxLines = 1,
-    )
+    if (video.duration > 0) {
+      Text(
+        text = video.durationText(),
+        color = homeColors.textPrimary,
+        fontSize = BiliTypography.CardOverlay,
+        lineHeight = BiliTypography.CardOverlayLineHeight,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+      )
+    }
   }
 }
 

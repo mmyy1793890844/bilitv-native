@@ -6,6 +6,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
@@ -117,12 +118,19 @@ internal fun HistoryFeedScreen(
 
   val viewState by viewModel.viewState.collectAsStateWithLifecycle()
 
-  LaunchedEffect(viewModel, autoRefreshOnSwitch) {
+  // 历史列表以云端为准：切进来、从播放页返回都要重新拉第一页，
+  // 不再受「切换页面自动刷新」开关影响（那个开关默认关，正是「有时同步有时不同步」的根因）。
+  var lastSyncedRestoreKey by remember { mutableIntStateOf(Int.MIN_VALUE) }
+  LaunchedEffect(viewModel, autoRefreshOnSwitch, restoreFocusRequestKey) {
+    if (lastSyncedRestoreKey == restoreFocusRequestKey) {
+      return@LaunchedEffect
+    }
+    lastSyncedRestoreKey = restoreFocusRequestKey
     val returningFromPlayback = restoreFocusRequestKey > 0
     if (autoRefreshOnSwitch && !returningFromPlayback) {
       focusState.clear()
     }
-    viewModel.loadFirstPage(forceRefresh = autoRefreshOnSwitch && !returningFromPlayback)
+    viewModel.loadFirstPage(forceRefresh = true)
   }
 
   LaunchedEffect(viewModel, manualRefreshKey) {

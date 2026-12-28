@@ -10,10 +10,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
@@ -50,17 +52,26 @@ internal fun PlayerDanmakuLayer(
     val textConverter = LocalChineseTextConverter.current
     val fontSizePx = with(density) { settings.fontSize.sp.toPx() }
     val viewportHeightPx = with(density) { maxHeight.toPx() }
-    val danmakuData = remember(entries, settings, fontSizePx, lowSpecMode, textConverter) {
-      entries.toTextData(
-        settings = settings,
-        fontSizePx = fontSizePx,
-        maxEntries = if (lowSpecMode) LowSpecMaxDanmakuEntries else StandardMaxDanmakuEntries,
-        textConverter = textConverter,
-      )
+    // 开关过滤只做一次：之后所有窗口切片都直接复用这个列表。
+    val visibleEntries = remember(entries, settings) {
+      entries.filter { entry ->
+        when (entry.mode) {
+          DanmakuMode.Scroll -> true
+          DanmakuMode.Top -> settings.allowTop
+          DanmakuMode.Bottom -> settings.allowBottom
+        }
+      }
     }
+    val windowMaxEntries = if (lowSpecMode) LowSpecMaxDanmakuEntries else StandardMaxDanmakuEntries
     var danmakuView by remember { mutableStateOf<DanmakuView?>(null) }
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val currentDanmakuView by rememberUpdatedState(danmakuView)
+    // 已投喂的「覆盖区间」（-1 = 尚未投喂）。
+    // FIX-DANMAKU-FLICKER：续喂时只能把终点往后推，起点必须留在原位。旧实现把起点也推到新分段起点，
+    // append 之后「当前进度 < 起点」立刻成立，被当成往回拖而整段 clear() 重投——表现就是
+    // 「播着播着弹幕全部消失，再从右边重新滚」，每 80 秒左右来一次（窗口 120s − 提前量 40s）。
+    var coveredFromMs by remember { mutableLongStateOf(-1L) }
+    var coveredUntilMs by remember { mutableLongStateOf(-1L) }
     val configKey = remember(settings, fontSizePx, viewportHeightPx, playbackSpeed, lowSpecMode) {
       DanmakuConfigKey(
         settings = settings,
@@ -94,35 +105,87 @@ internal fun PlayerDanmakuLayer(
       modifier = Modifier.fillMaxSize(),
     )
 
-    LaunchedEffect(danmakuView, danmakuData) {
+    // 弹幕投喂：按「当前进度 ± 窗口」分段喂给渲染引擎。
+    // 旧实现是一次性 setData 全量并按条数截断（前 5000 条 ≈ 只有开头有弹幕），
+    // 长视频/热门稿播到中后段整片空白。现在窗口随播放推进用 appendData 续喂，
+    // 内存恒定，也能覆盖到片尾。
+    LaunchedEffect(danmakuView, visibleEntries, syncToken, windowMaxEntries) {
       val view = danmakuView ?: return@LaunchedEffect
-      val currentPositionMs = positionState.value
       view.controller.stop()
-      view.controller.setData(danmakuData)
-      if (latestIsPlaying && danmakuData.isNotEmpty()) {
-        view.controller.start(currentPositionMs)
-      }
-    }
-
-    LaunchedEffect(danmakuView, isPlaying, danmakuData) {
-      val view = danmakuView ?: return@LaunchedEffect
-      if (isPlaying && danmakuData.isNotEmpty()) {
-        val currentPositionMs = positionState.value
-        view.controller.start(currentPositionMs)
-      } else {
-        view.controller.pause()
-      }
-    }
-
-    LaunchedEffect(danmakuView, syncToken, danmakuData) {
-      val view = danmakuView ?: return@LaunchedEffect
-      if (syncToken <= 0L) {
+      view.controller.clear()
+      coveredFromMs = -1L
+      coveredUntilMs = -1L
+      windowLogBudget.set(0)
+      if (visibleEntries.isEmpty()) {
         return@LaunchedEffect
       }
-      view.controller.clear()
-      if (latestIsPlaying && danmakuData.isNotEmpty()) {
+
+      fun sliceOf(fromMs: Long, untilMs: Long): List<TextData> {
+        return visibleEntries
+          .filter { entry -> entry.showAtMs >= fromMs && entry.showAtMs < untilMs }
+          .take(windowMaxEntries)
+          .toTextData(fontSizePx, textConverter)
+      }
+
+      /** 整窗重设：只在换片/真 seek/覆盖区间超长时用，会清掉屏幕上正在滚的那批。 */
+      fun resetWindow(positionMs: Long, reason: String) {
+        val fromMs = (positionMs - DanmakuWindowBehindMs).coerceAtLeast(0L)
+        val untilMs = fromMs + DanmakuWindowAheadMs
+        view.controller.stop()
+        view.controller.clear()
+        view.controller.setData(sliceOf(fromMs, untilMs))
+        coveredFromMs = fromMs
+        coveredUntilMs = untilMs
+        logWindow("reset", reason, fromMs, untilMs, positionMs)
+        if (latestIsPlaying) {
+          view.controller.start(positionMs)
+        }
+      }
+
+      /** 续喂：起点不动，终点往后推。 */
+      fun appendNext(positionMs: Long) {
+        val fromMs = coveredUntilMs
+        val untilMs = fromMs + DanmakuWindowAheadMs
+        val slice = sliceOf(fromMs, untilMs)
+        if (slice.isNotEmpty()) {
+          view.controller.appendData(slice)
+        }
+        coveredUntilMs = untilMs
+        logWindow("append", "lead", fromMs, untilMs, positionMs)
+      }
+
+      resetWindow(positionState.value.coerceAtLeast(0L), "start")
+
+      snapshotFlow { positionState.value }.collect { rawPosition ->
+        if (coveredFromMs < 0L || coveredUntilMs < 0L) return@collect
+        val positionMs = rawPosition.coerceAtLeast(0L)
+        when {
+          // 真回拖 / 真前跳：只有越过覆盖区间（含容差）才重设。
+          // 容差是必须的：进度是 500ms 轮询采样，边界处会有 ±1s 抖动。
+          positionMs < coveredFromMs - DanmakuSeekResetToleranceMs ||
+            positionMs > coveredUntilMs + DanmakuSeekResetToleranceMs ->
+            resetWindow(positionMs, "seek")
+
+          // FIX-DANMAKU-RECYCLE-CLEAR（2026-11-24）：不再在播放中整窗回收。
+          // 旧逻辑每约 10 分钟 clear()+setData() 一次，屏幕上正在滚的弹幕瞬间全清、再从
+          // 当前位置重投——主人看到的「滚着滚着突然清空又继续」就是这个，不是预存量不够。
+          // 弹幕条目在 DanmakuRepository 已有 6 万条硬上限，窗口 append 不重叠，
+          // 内存可控，没必要为了「区间太长」把用户画面清掉。真正需要整窗重设只剩换片/真 seek。
+
+          // 播到窗口尾部前续喂下一段。
+          positionMs + DanmakuWindowAppendLeadMs >= coveredUntilMs -> appendNext(positionMs)
+        }
+      }
+    }
+
+    LaunchedEffect(danmakuView, isPlaying) {
+      val view = danmakuView ?: return@LaunchedEffect
+      if (isPlaying) {
+        if (coveredFromMs >= 0L) {
+          view.controller.start(positionState.value.coerceAtLeast(0L))
+        }
+      } else {
         view.controller.pause()
-        view.controller.start(positionState.value)
       }
     }
 
@@ -143,21 +206,15 @@ private data class DanmakuConfigKey(
   val lowSpecMode: Boolean,
 )
 
+/**
+ * 把一段窗口切片转成渲染引擎的 TextData。
+ * 过滤（滚动/顶部/底部开关）与条数上限已在窗口切片阶段处理，这里只做转换。
+ */
 private fun List<DanmakuEntry>.toTextData(
-  settings: DanmakuSettings,
   fontSizePx: Float,
-  maxEntries: Int,
   textConverter: ChineseTextConverter,
 ): List<TextData> {
   return asSequence()
-    .filter { entry ->
-      when (entry.mode) {
-        DanmakuMode.Scroll -> true
-        DanmakuMode.Top -> settings.allowTop
-        DanmakuMode.Bottom -> settings.allowBottom
-      }
-    }
-    .take(maxEntries)
     .map { entry ->
       TextData().apply {
         text = textConverter.convert(entry.text)
@@ -251,5 +308,34 @@ private val DanmakuMode.layerType: Int
     DanmakuMode.Bottom -> LAYER_TYPE_BOTTOM_CENTER
   }
 
-private const val StandardMaxDanmakuEntries = 5000
-private const val LowSpecMaxDanmakuEntries = 1200
+private const val StandardMaxDanmakuEntries = 3000
+private const val LowSpecMaxDanmakuEntries = 800
+
+/** 每个投喂窗口覆盖的时长（从当前进度往后）。 */
+private const val DanmakuWindowAheadMs = 120_000L
+
+/** 窗口起点向前回看的余量：刚进窗口时屏幕上正在滚的那批也要有。 */
+private const val DanmakuWindowBehindMs = 1_500L
+
+/** 播到「距窗口末尾不足这个值」就续喂下一段，避免边界处断流。 */
+private const val DanmakuWindowAppendLeadMs = 40_000L
+
+/** 进度跳出覆盖区间的容差：进度是轮询采样的，边界处有 ±1s 抖动，不能一抖就整窗重投。 */
+private const val DanmakuSeekResetToleranceMs = 3_000L
+
+/** 已废弃（2026-11-24）：播放中不再整窗回收，见上方 FIX-DANMAKU-RECYCLE-CLEAR。保留仅为兼容旧日志。 */
+@Deprecated("no longer used")
+private const val DanmakuMaxCoveredSpanMs = 600_000L
+
+private const val DanmakuWindowLogTag = "BiliTVNative:Danmaku"
+
+/** 单次投喂会话内的日志预算，够定位「弹幕为什么中断」又不刷爆 logcat。 */
+private val windowLogBudget = java.util.concurrent.atomic.AtomicInteger(0)
+
+private fun logWindow(action: String, reason: String, fromMs: Long, untilMs: Long, positionMs: Long) {
+  if (windowLogBudget.getAndIncrement() >= 60) return
+  Log.i(
+    DanmakuWindowLogTag,
+    "danmaku_window action=$action reason=$reason from=$fromMs until=$untilMs pos=$positionMs",
+  )
+}

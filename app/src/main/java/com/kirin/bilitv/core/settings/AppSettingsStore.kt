@@ -83,15 +83,21 @@ class AppSettingsStore(private val context: Context) {
     AppSettings(
       visualPerformanceMode = visualPerformanceMode,
       homeThemeVariant = HomeThemeVariant.fromKey(preferences[Keys.HomeThemeVariant]),
-      chineseTextVariant = ChineseTextVariant.fromKey(preferences[Keys.ChineseTextVariant]),
+      // 只保留简体：旧版本残留的繁体偏好一律忽略，不再做简繁转换。
+      chineseTextVariant = ChineseTextVariant.Simplified,
       playbackQualityPreference = PlaybackQualityPreference.fromKey(preferences[Keys.PlaybackQualityPreference]),
       playbackCodecPreference = PlaybackCodecPreference.fromKey(preferences[Keys.PlaybackCodecPreference]),
       featuredCompletionBehavior = FeaturedCompletionBehavior.fromKey(preferences[Keys.FeaturedCompletionBehavior]),
       seekPreviewSpritesEnabled = preferences[Keys.SeekPreviewSpritesEnabled] ?: true,
-      airJumpAssistantEnabled = preferences[Keys.AirJumpAssistantEnabled] ?: true,
+      airJumpAssistantEnabled = preferences[Keys.AirJumpAssistantEnabled] ?: false,
       confirmPlaybackExit = preferences[Keys.ConfirmPlaybackExit] ?: true,
-      autoPlayNextEpisode = preferences[Keys.AutoPlayNextEpisode] ?: false,
-      autoPlayRelatedVideo = preferences[Keys.AutoPlayRelatedVideo] ?: false,
+      playbackAutoPlayMode = PlaybackAutoPlayMode.fromKey(preferences[Keys.PlaybackAutoPlayMode]),
+      // 片尾提前提示秒数：默认 5 秒（旧版「播完确认倒计时」的 10 秒配置不再沿用，避免默认弹太早）。
+      completionCountdownSeconds = (preferences[Keys.CompletionCountdownSeconds] ?: 5)
+        .coerceIn(5, 15)
+        .let { value -> if (value in listOf(5, 10, 15)) value else 5 },
+      autoPlayNextEpisode = preferences[Keys.AutoPlayNextEpisode] ?: true,
+      autoPlayRelatedVideo = preferences[Keys.AutoPlayRelatedVideo] ?: true,
       autoReturnHomeOnCompletion = preferences[Keys.AutoReturnHomeOnCompletion] ?: false,
       showClock = preferences[Keys.ShowClock] ?: true,
       showMiniProgressBar = preferences[Keys.ShowMiniProgressBar] ?: true,
@@ -152,6 +158,21 @@ class AppSettingsStore(private val context: Context) {
   suspend fun setConfirmPlaybackExit(enabled: Boolean) {
     context.biliDataStore.edit { preferences ->
       preferences[Keys.ConfirmPlaybackExit] = enabled
+    }
+  }
+
+  suspend fun setPlaybackAutoPlayMode(mode: PlaybackAutoPlayMode) {
+    context.biliDataStore.edit { preferences ->
+      preferences[Keys.PlaybackAutoPlayMode] = mode.key
+      // 同步旧开关，避免降级/外部读取时语义不一致。
+      preferences[Keys.AutoPlayNextEpisode] = mode != PlaybackAutoPlayMode.Stop
+      preferences[Keys.AutoPlayRelatedVideo] = mode == PlaybackAutoPlayMode.Smart
+    }
+  }
+
+  suspend fun setCompletionCountdownSeconds(seconds: Int) {
+    context.biliDataStore.edit { preferences ->
+      preferences[Keys.CompletionCountdownSeconds] = seconds.coerceIn(5, 15)
     }
   }
 
@@ -243,6 +264,8 @@ class AppSettingsStore(private val context: Context) {
     val AutoPlayNextEpisode = booleanPreferencesKey("auto_play_next_episode")
     val AutoPlayRelatedVideo = booleanPreferencesKey("auto_play_related_video")
     val AutoReturnHomeOnCompletion = booleanPreferencesKey("auto_return_home_on_completion")
+    val PlaybackAutoPlayMode = stringPreferencesKey("playback_auto_play_mode")
+    val CompletionCountdownSeconds = androidx.datastore.preferences.core.intPreferencesKey("pre_end_prompt_lead_seconds")
     val ShowClock = booleanPreferencesKey("show_clock")
     val ShowMiniProgressBar = booleanPreferencesKey("show_mini_progress_bar")
     val AutoConfirmOnFocus = booleanPreferencesKey("auto_confirm_on_focus")

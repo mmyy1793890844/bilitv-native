@@ -96,7 +96,9 @@ internal class RecommendViewModel(
   fun refreshActiveSection() {
     val current = _viewState.value
     val activeSection = current.activeSection() ?: return
-    val nextRefreshKey = (current.sectionRefreshKeys[activeSection.key] ?: 0) + 1
+    val loadedState = current.sectionStates[activeSection.key] as? RecommendState.Success
+    val nextBatchKey = loadedState?.let { it.nextPage - FirstPage } ?: 0
+    val nextRefreshKey = maxOf((current.sectionRefreshKeys[activeSection.key] ?: 0) + 1, nextBatchKey)
     _viewState.value = current.copy(
       sectionRefreshKeys = current.sectionRefreshKeys + (activeSection.key to nextRefreshKey),
     )
@@ -208,8 +210,12 @@ internal class RecommendViewModel(
     firstPageRequestIds[section.key] = requestId
     firstPageJobs[section.key]?.cancel()
     val current = _viewState.value
+    val existingSuccess = current.sectionStates[section.key] as? RecommendState.Success
+    // 刷新/换一批时保留旧列表撑住界面与焦点，拿到新数据再整体替换，避免短暂空白导致焦点掉回侧栏。
     _viewState.value = current.copy(
-      sectionStates = current.sectionStates + (section.key to RecommendState.Loading),
+      sectionStates = current.sectionStates + (
+        section.key to (existingSuccess?.takeIf { it.videos.isNotEmpty() } ?: RecommendState.Loading)
+      ),
       sectionRefreshKeys = current.sectionRefreshKeys + (section.key to refreshKey),
     )
 
@@ -234,7 +240,7 @@ internal class RecommendViewModel(
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
-        RecommendState.Failed(error.message.orEmpty())
+        if (existingSuccess != null && existingSuccess.videos.isNotEmpty()) existingSuccess else RecommendState.Failed(error.message.orEmpty())
       }
 
       if (firstPageRequestIds[section.key] != requestId) {
