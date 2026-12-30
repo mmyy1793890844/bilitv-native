@@ -1,8 +1,11 @@
 package com.kirin.bilitv.core.update
 
+
 /**
- * 更新源分层：NAS 局域网主源 → 国内加速 → GitHub 原站。
+ * 更新源分层：NAS 局域网主源（可选，本机构建配置）→ 国内加速 → GitHub 原站。
  * 三层共用同一份 update.json 协议；任一层失败都只影响本层，不会降低包校验标准。
+ *
+ * 公开仓库不保存家庭内网地址：v1.3.33 重建包默认不启用 NAS 主源，只保留两个 HTTPS 更新源。
  */
 data class UpdateEndpoint(
   val label: String,
@@ -11,31 +14,40 @@ data class UpdateEndpoint(
 )
 
 internal object UpdateEndpoints {
-  const val NAS_HOST = "192.0.2.10"
+  /** 本机构建注入的 NAS 主机地址；公开仓库默认空。 */
+  val NAS_HOST: String = ""
   const val NAS_PORT = 8899
-  const val NAS_ROOT = "http://$NAS_HOST:$NAS_PORT/bilitv"
 
   const val GITHUB_REPOSITORY = "mmyy1793890844/bilitv-native"
   const val GITHUB_RELEASES = "https://github.com/$GITHUB_REPOSITORY/releases"
   const val DOMESTIC_PREFIX = "https://gh-proxy.com/"
 
-  val all: List<UpdateEndpoint> = listOf(
-    UpdateEndpoint(
-      label = "NAS 主源",
-      manifestUrl = "$NAS_ROOT/update.json",
-      apkUrl = { tag, name -> "$NAS_ROOT/releases/$tag/$name" },
-    ),
-    UpdateEndpoint(
+  /** 按给定 NAS 主机生成更新源顺序；主机为空时跳过 NAS 主源。 */
+  fun endpoints(nasHost: String = NAS_HOST): List<UpdateEndpoint> {
+    val host = nasHost.trim()
+    val result = mutableListOf<UpdateEndpoint>()
+    if (host.isNotEmpty()) {
+      val nasRoot = "http://$host:$NAS_PORT/bilitv"
+      result += UpdateEndpoint(
+        label = "NAS 主源",
+        manifestUrl = "$nasRoot/update.json",
+        apkUrl = { tag, name -> "$nasRoot/releases/$tag/$name" },
+      )
+    }
+    result += UpdateEndpoint(
       label = "国内加速",
       manifestUrl = "$DOMESTIC_PREFIX$GITHUB_RELEASES/latest/download/update.json",
       apkUrl = { tag, name -> "$DOMESTIC_PREFIX$GITHUB_RELEASES/download/$tag/$name" },
-    ),
-    UpdateEndpoint(
+    )
+    result += UpdateEndpoint(
       label = "GitHub 备份",
       manifestUrl = "$GITHUB_RELEASES/latest/download/update.json",
       apkUrl = { tag, name -> "$GITHUB_RELEASES/download/$tag/$name" },
-    ),
-  )
+    )
+    return result
+  }
+
+  val all: List<UpdateEndpoint> = endpoints()
 
   val httpsHosts = setOf(
     "gh-proxy.com",
@@ -44,10 +56,11 @@ internal object UpdateEndpoints {
     "objects.githubusercontent.com",
   )
 
-  /** 只额外放开 NAS 的固定局域网 HTTP 地址；其余下载域仍强制 HTTPS 白名单。 */
-  fun isAllowed(url: okhttp3.HttpUrl): Boolean {
+  /** 只额外放开本机构建配置的 NAS 局域网 HTTP 地址；其余下载域仍强制 HTTPS 白名单。 */
+  fun isAllowed(url: okhttp3.HttpUrl, nasHost: String = NAS_HOST): Boolean {
     if (url.scheme == "http") {
-      return url.host == NAS_HOST && url.port == NAS_PORT
+      val host = nasHost.trim()
+      return host.isNotEmpty() && url.host == host && url.port == NAS_PORT
     }
     return url.scheme == "https" && url.host in httpsHosts
   }
