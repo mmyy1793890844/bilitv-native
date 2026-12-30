@@ -39,7 +39,7 @@ BiliTVNative 是一个面向 Android TV 与 Android 平板的原生 B 站客户�
 - 自动播放下一集、自动播放相关推荐、播放完成后自动退出。
 - 播放退出二次确认、应用退出二次确认。
 - 简体中文界面（1.3.33 起已移除焦点自动确认、简繁切换和繁体资源）。
-- 应用内更新：NAS 主源 → gh-proxy 加速 → GitHub Release 备用源；更新包校验 SHA-256、包名、版本号、minSdk 与签名一致。
+- 应用内更新：NAS 主源（可选，本机构建时通过 `-PbilitvNasHost=<host>` 或环境变量 `BILITV_NAS_HOST` 配置，公开仓库不保存内网地址）→ gh-proxy 加速 → GitHub Release 备用源；更新包校验 SHA-256、包名、版本号、minSdk 与签名一致。
 - Android TV launcher 图标和 TV 横幅。
 
 ## TV 与平板支持
@@ -165,13 +165,13 @@ Release 已启用 R8、资源裁剪、语言资源过滤和保守 Baseline Profi
 4D:3B:EF:FB:42:85:64:87:0E:A8:DC:DD:41:C1:A2:B6:42:2F:18:D1:48:8E:9B:20:D1:D4:7C:5D:01:3B:CF:E5
 ```
 
-该证书与 1.3.33 及更早安装包一致，因此后续版本可以继续覆盖安装并保留登录、历史、进度和设置。**此密钥与证书不可重新生成**：一旦更换，已安装用户无法通过应用内更新覆盖安装，只能卸载重装并丢失本地数据。请把 `<local-keystore-dir>\` 中的 keystore 与 `keystore.properties` 一起做好离线备份。
+该证书与 1.3.33 及更早安装包一致，因此后续版本可以继续覆盖安装并保留登录、历史、进度和设置。**此密钥与证书不可重新生成**：一旦更换，已安装用户无法通过应用内更新覆盖安装，只能卸载重装并丢失本地数据。请把仓库外本机签名密钥目录中的 keystore 与 `keystore.properties` 一起做好离线备份。
 
 ## 仓库与发布
 
 - 源码镜像：<https://github.com/mmyy1793890844/bilitv-native/tree/source>
 - GitHub Release 更新源：<https://github.com/mmyy1793890844/bilitv-native/releases>
-- 应用内更新顺序：NAS 主源（`http://192.0.2.10:8899/bilitv/update.json`）→ gh-proxy 加速 → GitHub 原站
+- 应用内更新顺序：NAS 主源（可选，仅当本机构建配置了 `bilitvNasHost` / `BILITV_NAS_HOST` 时启用，地址不入库）→ gh-proxy 加速 → GitHub 原站
 - 本地 Git 约定：`origin` 仍指向原上游仓库；自己的仓库使用 `mine` 远端，`main` 推送到 `source` 分支，发布提交打 `v<versionName>` tag。
 
 一次完整发版的顺序：
@@ -193,10 +193,17 @@ git push mine v<versionName>
 6. 再上传 GitHub Release；脚本默认以 `source` 分支为 `target_commitish`，不会把 tag 误建到旧的 `main` 更新说明上，并自动回读 APK 的 SHA-256 与 `releases/latest/download/update.json`：
 
 ```powershell
-.\tools\publish-github-release.ps1 -ReleaseDir "<local-release-dir>\<版本目录>"
+.\tools\publish-github-release.ps1 -ReleaseDir "<release-dir>"
 ```
 
-`tools\publish-github-release.ps1` 会读取环境变量 `GITHUB_TOKEN` / `GH_TOKEN`，未设置时读取本机现有的 GitHub 凭据文件；不会把 token 写入仓库。
+`tools\publish-github-release.ps1` 会读取环境变量 `GITHUB_TOKEN` / `GH_TOKEN`；也可用 `-TokenFile` 指向仓库外的本机凭据文件（默认不写死任何本机路径）。不会把 token 写入仓库。
+
+### 本机构建配置（不进入仓库）
+
+家庭 NAS 更新主源地址、本机工具链路径等私人配置不要提交到仓库，按下面方式在本机提供：
+
+- NAS 更新主源：设置环境变量 `BILITV_NAS_HOST=<NAS 主机名或 IP>`，或构建时传 `-PbilitvNasHost=<host>`；未配置时应用只使用 gh-proxy 与 GitHub 两个 HTTPS 更新源，`network_security_config.xml` 也只会放开弹幕域 `chat.bilibili.com`。
+- 工具链路径：在仓库根目录放置被 `.gitignore` 排除的 `build.local.bat`（设置 `JAVA_HOME` / `ANDROID_HOME` 等），`build-release.bat` 会自动调用它。
 
 ## 技术栈
 

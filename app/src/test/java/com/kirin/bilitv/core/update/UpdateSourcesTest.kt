@@ -7,30 +7,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateSourcesTest {
+  private val testNasHost = "nas.example.test"
+
   @Test
-  fun endpointsStayInRequiredFallbackOrder() {
-    assertEquals(listOf("NAS 主源", "国内加速", "GitHub 备份"), UpdateEndpoints.all.map { it.label })
-    assertTrue(UpdateEndpoints.all[0].manifestUrl.startsWith("http://192.0.2.10:8899/"))
-    assertTrue(UpdateEndpoints.all[1].manifestUrl.startsWith("https://gh-proxy.com/https://github.com/"))
-    assertTrue(UpdateEndpoints.all[2].manifestUrl.startsWith("https://github.com/"))
+  fun endpointsStayInRequiredFallbackOrderWhenNasConfigured() {
+    val endpoints = UpdateEndpoints.endpoints(testNasHost)
+    assertEquals(listOf("NAS 主源", "国内加速", "GitHub 备份"), endpoints.map { it.label })
+    assertTrue(endpoints[0].manifestUrl.startsWith("http://$testNasHost:8899/"))
+    assertTrue(endpoints[1].manifestUrl.startsWith("https://gh-proxy.com/https://github.com/"))
+    assertTrue(endpoints[2].manifestUrl.startsWith("https://github.com/"))
+  }
+
+  @Test
+  fun endpointsSkipNasSourceWhenNasNotConfigured() {
+    val endpoints = UpdateEndpoints.endpoints("")
+    assertEquals(listOf("国内加速", "GitHub 备份"), endpoints.map { it.label })
+    assertTrue(endpoints.all { it.manifestUrl.startsWith("https://") })
   }
 
   @Test
   fun apkUrlKeepsTagAndFileNameOnEverySource() {
     val tag = "v1.0.83"
     val name = "bilitv-native-1.0.83.apk"
-    assertTrue(UpdateEndpoints.all[0].apkUrl(tag, name).endsWith("/releases/$tag/$name"))
-    assertTrue(UpdateEndpoints.all[1].apkUrl(tag, name).startsWith("https://gh-proxy.com/"))
-    assertTrue(UpdateEndpoints.all[2].apkUrl(tag, name).startsWith("https://github.com/"))
-    UpdateEndpoints.all.forEach { assertTrue(it.apkUrl(tag, name).endsWith("$tag/$name")) }
+    val endpoints = UpdateEndpoints.endpoints(testNasHost)
+    assertTrue(endpoints[0].apkUrl(tag, name).endsWith("/releases/$tag/$name"))
+    assertTrue(endpoints[1].apkUrl(tag, name).startsWith("https://gh-proxy.com/"))
+    assertTrue(endpoints[2].apkUrl(tag, name).startsWith("https://github.com/"))
+    endpoints.forEach { assertTrue(it.apkUrl(tag, name).endsWith("$tag/$name")) }
   }
 
   @Test
-  fun onlyFixedNasAddressMayUseCleartext() {
-    assertTrue(UpdateEndpoints.isAllowed("http://192.0.2.10:8899/bilitv/update.json".toHttpUrl()))
-    assertFalse(UpdateEndpoints.isAllowed("http://192.0.2.11:8899/bilitv/update.json".toHttpUrl()))
-    assertFalse(UpdateEndpoints.isAllowed("http://github.com/".toHttpUrl()))
-    assertTrue(UpdateEndpoints.isAllowed("https://gh-proxy.com/https://github.com/x".toHttpUrl()))
-    assertTrue(UpdateEndpoints.isAllowed("https://release-assets.githubusercontent.com/x".toHttpUrl()))
+  fun onlyConfiguredNasAddressMayUseCleartext() {
+    assertTrue(UpdateEndpoints.isAllowed("http://$testNasHost:8899/bilitv/update.json".toHttpUrl(), testNasHost))
+    assertFalse(UpdateEndpoints.isAllowed("http://nas.other.test:8899/bilitv/update.json".toHttpUrl(), testNasHost))
+    assertFalse(UpdateEndpoints.isAllowed("http://$testNasHost:8899/bilitv/update.json".toHttpUrl(), ""))
+    assertFalse(UpdateEndpoints.isAllowed("http://$testNasHost:9999/bilitv/update.json".toHttpUrl(), testNasHost))
+    assertFalse(UpdateEndpoints.isAllowed("http://github.com/".toHttpUrl(), testNasHost))
+    assertTrue(UpdateEndpoints.isAllowed("https://gh-proxy.com/https://github.com/x".toHttpUrl(), testNasHost))
+    assertTrue(UpdateEndpoints.isAllowed("https://release-assets.githubusercontent.com/x".toHttpUrl(), testNasHost))
   }
 }

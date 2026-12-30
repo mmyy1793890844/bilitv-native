@@ -31,6 +31,10 @@ captures/
 *.p12
 keystore.properties
 
+# Local-only build config (toolchain paths, NAS update host, etc.)
+build.local.bat
+bilitv-local.properties
+
 # Logs / crash dumps
 *.log
 *.hprof

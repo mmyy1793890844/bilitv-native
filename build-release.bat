@@ -3,19 +3,20 @@ setlocal EnableExtensions
 
 cd /d "%~dp0"
 
+rem 本机工具链与 NAS 更新地址等私人配置放在未入库的 build.local.bat 中（见 .gitignore）。
+if exist "%~dp0build.local.bat" call "%~dp0build.local.bat"
+
 if "%JAVA_HOME%"=="" (
-  if exist "<local-toolchain-dir>\bin\jdk\jdk-17.0.20.1+1\bin\java.exe" (
-    set "JAVA_HOME=<local-toolchain-dir>\bin\jdk\jdk-17.0.20.1+1"
-  ) else if exist "<local-toolchain-dir>\jdk-17.0.21.1+2\bin\java.exe" (
-    set "JAVA_HOME=<local-toolchain-dir>\jdk-17.0.21.1+2"
+  if exist "%USERPROFILE%\AndroidBuild\jdk-17.0.21.1+2\bin\java.exe" (
+    set "JAVA_HOME=%USERPROFILE%\AndroidBuild\jdk-17.0.21.1+2"
   )
 )
 
 if "%ANDROID_HOME%"=="" (
-  if exist "<local-toolchain-dir>\sdk" (
-    set "ANDROID_HOME=<local-toolchain-dir>\sdk"
-  ) else (
+  if exist "%LOCALAPPDATA%\Android\Sdk" (
     set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+  ) else if exist "%USERPROFILE%\AndroidBuild\sdk" (
+    set "ANDROID_HOME=%USERPROFILE%\AndroidBuild\sdk"
   )
 )
 if "%ANDROID_SDK_ROOT%"=="" (
@@ -64,12 +65,7 @@ if /i "%TARGET_ABI%"=="arm64-v8a" (
 )
 
 echo Building target ABI: %TARGET_ABI%
-set "LOCAL_GRADLE=<local-toolchain-dir>\gradle\gradle-9.4.1\bin\gradle.bat"
-if exist "%LOCAL_GRADLE%" (
-  call "%LOCAL_GRADLE%" :app:assembleRelease -PtargetAbi=%TARGET_ABI% --offline
-) else (
-  call "%~dp0gradlew.bat" :app:assembleRelease -PtargetAbi=%TARGET_ABI%
-)
+call "%~dp0gradlew.bat" :app:assembleRelease -PtargetAbi=%TARGET_ABI% --offline
 if errorlevel 1 exit /b 1
 
 if not exist "%SOURCE_APK%" (

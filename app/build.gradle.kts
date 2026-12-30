@@ -1,4 +1,10 @@
 import java.util.Properties
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 
 plugins {
   alias(libs.plugins.android.application)
@@ -48,6 +54,57 @@ if (!releaseSigningReady) {
   logger.warn("BiliTV release signing 未配置：release 包将不带签名。请设置 BILITV_KEYSTORE_PROPERTIES 或提供 签名密钥/keystore.properties")
 }
 
+// 家庭 NAS 更新主源是可选的本机构建配置，不写进公开仓库：
+// -PbilitvNasHost=<host> 或环境变量 BILITV_NAS_HOST 提供；都未设置时只保留国内加速与 GitHub 两个 HTTPS 更新源。
+val configuredNasHost = (
+  providers.gradleProperty("bilitvNasHost").orNull
+    ?: System.getenv("BILITV_NAS_HOST")
+  ).orEmpty().trim()
+require(configuredNasHost.isEmpty() || Regex("^[A-Za-z0-9.-]+$").matches(configuredNasHost)) {
+  "bilitvNasHost 只接受主机名或 IPv4 地址"
+}
+
+abstract class GenerateNetworkSecurityConfigTask : DefaultTask() {
+  @get:Input abstract val nasHost: Property<String>
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun generate() {
+    val host = nasHost.get().trim()
+    val nasDomain = if (host.isEmpty()) {
+      ""
+    } else {
+      "        <!-- 本机可选 NAS 更新主源（仅本机构建启用）；其余更新域仍强制 HTTPS。 -->\n" +
+        "        <domain includeSubdomains=\"false\">$host</domain>\n"
+    }
+    val xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+      "<!-- 明文只留给弹幕长连接的 comet 域（chat.bilibili.com 及其子域），其余一律禁明文。 -->\n" +
+      "<network-security-config>\n" +
+      "    <base-config cleartextTrafficPermitted=\"false\" />\n" +
+      "    <domain-config cleartextTrafficPermitted=\"true\">\n" +
+      "        <domain includeSubdomains=\"true\">chat.bilibili.com</domain>\n" +
+      nasDomain +
+      "    </domain-config>\n" +
+      "</network-security-config>\n"
+    val dir = outputDir.get().asFile.resolve("xml")
+    dir.mkdirs()
+    dir.resolve("network_security_config.xml").writeText(xml, Charsets.UTF_8)
+  }
+}
+
+val generateNetworkSecurityConfig = tasks.register<GenerateNetworkSecurityConfigTask>("generateNetworkSecurityConfig") {
+  nasHost.set(configuredNasHost)
+}
+
+androidComponents {
+  onVariants { variant ->
+    variant.sources.res?.addGeneratedSourceDirectory(
+      generateNetworkSecurityConfig,
+      GenerateNetworkSecurityConfigTask::outputDir,
+    )
+  }
+}
+
 android {
   namespace = "com.kirin.bilitv"
   compileSdk = 36
@@ -70,6 +127,7 @@ android {
     versionCode = 251
     versionName = "1.3.33"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    buildConfigField("String", "NAS_HOST", "\"$configuredNasHost\"")
 
     ndk {
       abiFilters.clear()

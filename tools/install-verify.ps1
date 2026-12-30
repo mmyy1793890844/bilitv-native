@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Apk,
     [Parameter(Mandatory = $true)][long]$ExpectedCode,
     [string]$ExpectedName = "",
-    [string]$Serial = "192.0.2.20:5555",
+    [string]$Serial = "",
     [ValidateSet("Preflight", "Adb", "External")][string]$Mode = "Preflight",
     [string]$InstallerLog = "",
     [string]$ExpectedFirstInstall = "",
@@ -28,9 +28,10 @@ if (-not $AaptPath) {
 }
 if (-not (Test-Path -LiteralPath $AdbPath)) { Fail 2 "ADB_NOT_FOUND" }
 if (-not (Test-Path -LiteralPath $AaptPath)) { Fail 2 "AAPT_NOT_FOUND" }
+$SerialArgs = if ($Serial) { @("-s", $Serial) } else { @() }
 
 function AdbShell([string]$command) {
-    $output = & $AdbPath -s $Serial shell $command 2>&1
+    $output = & $AdbPath @SerialArgs shell $command 2>&1
     if ($LASTEXITCODE -ne 0) { throw "adb shell failed: $command" }
     return ($output -join "`n")
 }
@@ -88,7 +89,7 @@ if ($Mode -eq "Preflight") {
 }
 
 if ($Mode -eq "Adb") {
-    $installOutput = (& $AdbPath -s $Serial install -r -t $Apk 2>&1) -join "`n"
+    $installOutput = (& $AdbPath @SerialArgs install -r -t $Apk 2>&1) -join "`n"
     Write-Output "ADB_INSTALL_OUTPUT=$installOutput"
     # Command output is recorded but never used as proof.
     if ($LASTEXITCODE -ne 0 -or $installOutput -notmatch "Success") {
@@ -130,7 +131,7 @@ Write-Output "READBACK_FIRST_INSTALL=$firstInstall"
 if ($null -eq $installedCode -or $installedCode -ne $ExpectedCode) { Fail 25 "READBACK_VERSION_CODE_MISMATCH expected=$ExpectedCode actual=$installedCode" }
 if ($ExpectedName -and $installedName -ne $ExpectedName) { Fail 25 "READBACK_VERSION_NAME_MISMATCH expected=$ExpectedName actual=$installedName" }
 if (-not $installedPath) { Fail 25 "READBACK_CODEPATH_MISSING" }
-$remoteApk = (& $AdbPath -s $Serial shell pm path $packageName 2>&1) -join "`n"
+$remoteApk = (& $AdbPath @SerialArgs shell pm path $packageName 2>&1) -join "`n"
 $remoteApk = ($remoteApk -replace "package:", "").Trim()
 if (-not $remoteApk) { Fail 26 "REMOTE_APK_PATH_MISSING" }
 $pullDir = Join-Path $env:TEMP ("install-verify-" + [guid]::NewGuid().ToString("N"))

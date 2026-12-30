@@ -30,7 +30,7 @@
 原生项目放在 Flutter 项目旁边：
 
 ```text
-<local-dev-dir>\
+<本机开发目录>\
   BiliTV\             # 现有 Flutter 实现，保留作为参考
   BiliTVNative\       # 新 Kotlin + Compose 实现
 ```

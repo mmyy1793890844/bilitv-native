@@ -35,9 +35,7 @@ Log "local APK OK: $apkName ($($apkInfo.Length) bytes, sha256=$($apkSha.Substrin
 $Token = $env:GITHUB_TOKEN
 if (-not $Token) { $Token = $env:GH_TOKEN }
 if (-not $Token) {
-    if (-not $TokenFile) {
-        $TokenFile = "<local-credential-dir>\release-to-github\GitHub凭据.txt"
-    }
+    if (-not $TokenFile) { Fail "set GITHUB_TOKEN/GH_TOKEN or pass -TokenFile (token file path stays outside the repo)" }
     if (-not (Test-Path -LiteralPath $TokenFile)) { Fail "GitHub token file not found: $TokenFile" }
     $credText = [IO.File]::ReadAllText($TokenFile, [Text.Encoding]::UTF8)
     if ($credText -notmatch '(github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+)') { Fail "no GitHub token in $TokenFile" }
